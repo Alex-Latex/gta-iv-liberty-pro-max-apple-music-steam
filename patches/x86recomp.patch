@@ -1,0 +1,140 @@
+diff --git a/src/runtime/audio/mixer.cpp b/src/runtime/audio/mixer.cpp
+index 8e16f0d..9fad02a 100644
+--- a/src/runtime/audio/mixer.cpp
++++ b/src/runtime/audio/mixer.cpp
+@@ -3,6 +3,7 @@
+ #include <SDL3/SDL.h>
+ 
+ #include <algorithm>
++#include <cstdlib>
+ #include <array>
+ #include <chrono>
+ #include <cmath>
+@@ -487,13 +488,24 @@ bool Mixer::OpenSpatial(int rate, std::unique_ptr<SpatialOutput> out) {
+   return true;
+ }
+ 
++// RECOMP_AUDIO_EXTRA_MS (0 to 500, default 0): more fill in the ring than the two requests and a period,
++// for outputs whose link stalls now and then (Bluetooth): a stall that long is caught up without silence,
++// at the cost of that much more delay.
++static int ExtraFrames(int rate) {
++  static const int ms = [] {
++    const char* e = std::getenv("RECOMP_AUDIO_EXTRA_MS");
++    return e ? std::clamp(std::atoi(e), 0, 500) : 0;
++  }();
++  return int(int64_t(ms) * rate / 1000);
++}
++
+ // The device now asks for `device_frames` at its rate: two of its requests
+ // and a period ahead, as at the start, within the ring's room.
+ void Mixer::SetRequest(int device_frames) {
+   if (!rate_ || !device_rate_ || !period_) return;
+   const int request = int(std::clamp<int64_t>(
+       (int64_t(device_frames) * rate_ + device_rate_ - 1) / device_rate_, 1, 1 << 24));
+-  const int target = FillTarget(request, period_, ring_.Capacity());
++  const int target = std::min(FillTarget(request, period_, ring_.Capacity()) + ExtraFrames(rate_), ring_.Capacity() - period_);
+   period_target_.store(target, std::memory_order_relaxed);
+   WarnF("audio: device requests of %d frames: the ring filled to %d frames (%.1f ms)\n", request, target,
+         target * 1000.0 / rate_);
+@@ -603,9 +615,9 @@ void Mixer::SizeRing(int request, int largest) {
+   // A 5.1 mix's device may change as the game runs: room for the largest
+   // requests a device makes (the fill itself follows the device).
+   int capacity = 1;
+-  while (capacity < RingRoom(request, period_, largest)) capacity *= 2;
++  while (capacity < RingRoom(request, period_, largest) + ExtraFrames(rate_)) capacity *= 2;
+   ring_.Reset(capacity, channels_);
+-  const int target = FillTarget(request, period_, capacity);
++  const int target = std::min(FillTarget(request, period_, capacity) + ExtraFrames(rate_), capacity - period_);
+   period_target_.store(target, std::memory_order_relaxed);
+   // The mixer thread mixes up to the fill at a wake (the stereo voices'
+   // own mix of a 5.1 mix too).
+diff --git a/src/runtime/hle/wmvcore.cpp b/src/runtime/hle/wmvcore.cpp
+index f6d7cc5..7241722 100644
+--- a/src/runtime/hle/wmvcore.cpp
++++ b/src/runtime/hle/wmvcore.cpp
+@@ -37,6 +37,11 @@ extern "C" {
+ #include <libavutil/samplefmt.h>
+ }
+ 
++// The embedding program is told which file a reader opens (the game's own
++// file name, as the game gave it).
++static void (*g_on_open)(const char*) = nullptr;
++extern "C" __attribute__((visibility("default"))) void GtaivWmvSetOnOpen(void (*f)(const char*)) { g_on_open = f; }
++
+ #include "runtime/hle/com.h"
+ #include "runtime/hle/hle.h"
+ #include "runtime/hle/kernel32_state.h"
+@@ -504,6 +509,7 @@ HLE_NAMED("wmvcore.dll", "IWMSyncReader::Open", Rd_Open, 2) {
+   r->discontinuity = true;
+   r->end = -1;
+   r->samples = 0;
++  if (g_on_open) g_on_open(guest.c_str());
+   return S_OK;
+ }
+ 
+diff --git a/src/runtime/hle/xinput.cpp b/src/runtime/hle/xinput.cpp
+index 37d618d..47e723e 100644
+--- a/src/runtime/hle/xinput.cpp
++++ b/src/runtime/hle/xinput.cpp
+@@ -13,6 +13,7 @@
+ #endif
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <cstring>
+ #include <mutex>
+ 
+@@ -176,6 +177,8 @@ void ReadGamepad(SDL_Gamepad* gp, uint8_t out[12]) {
+   std::memcpy(out + 4, sticks, 8);
+ }
+ 
++std::atomic<PadDpadFilter> g_dpad_filter{nullptr};
++
+ // XInputGetState(dwUserIndex, pState): XINPUT_STATE {dwPacketNumber,
+ // XINPUT_GAMEPAD}; the packet number changes when the state does.
+ HLE_NAMED("xinput1_3.dll", "#2", XInputGetState, 2) {
+@@ -185,6 +188,14 @@ HLE_NAMED("xinput1_3.dll", "#2", XInputGetState, 2) {
+   if (!Arg(c, 1)) return ERROR_BAD_ARGUMENTS;
+   uint8_t g[12];
+   ReadGamepad(p->gp, g);
++  if (PadDpadFilter f = g_dpad_filter.load()) {
++    uint16_t b;
++    std::memcpy(&b, g, 2);
++    bool left = b & 0x0004, right = b & 0x0008;
++    f(&left, &right);
++    b = uint16_t((b & ~0x000C) | (left ? 0x0004 : 0) | (right ? 0x0008 : 0));
++    std::memcpy(g, &b, 2);
++  }
+   if (std::memcmp(g, p->last, sizeof g) != 0) {
+     std::memcpy(p->last, g, sizeof g);
+     p->packet++;
+@@ -243,9 +254,13 @@ bool ReadPad(uint32_t index, PadState* out) {
+     out->axis[a] = SDL_GetGamepadAxis(p->gp, SDL_GamepadAxis(a));
+   for (int b = 0; b < 32; b++)
+     out->button[b] = b < SDL_GAMEPAD_BUTTON_COUNT && SDL_GetGamepadButton(p->gp, SDL_GamepadButton(b));
++  if (PadDpadFilter f = g_dpad_filter.load())
++    f(&out->button[SDL_GAMEPAD_BUTTON_DPAD_LEFT], &out->button[SDL_GAMEPAD_BUTTON_DPAD_RIGHT]);
+   return true;
+ }
+ 
++void SetPadDpadFilter(PadDpadFilter filter) { g_dpad_filter.store(filter); }
++
+ void RumblePad(uint32_t index, uint16_t low, uint16_t high, uint32_t ms) {
+   std::lock_guard<std::mutex> l(g_mu);
+   if (Pad* p = PadAt(index)) Rumble(*p, low, high, ms);
+diff --git a/src/runtime/hle/xinput.h b/src/runtime/hle/xinput.h
+index 06536c3..c20de1b 100644
+--- a/src/runtime/hle/xinput.h
++++ b/src/runtime/hle/xinput.h
+@@ -33,6 +33,11 @@ struct PadState {
+ // none is connected there.
+ bool ReadPad(uint32_t index, PadState* out);
+ 
++// A port's filter on the d-pad's left and right buttons as the game reads them (DirectInput's POV hat and
++// XInput's buttons alike); it may clear or set them. Null for none.
++using PadDpadFilter = void (*)(bool* left, bool* right);
++void SetPadDpadFilter(PadDpadFilter filter);
++
+ // Rumble on the pad at `index` (motor speeds 0..65535) for `ms`; 0, 0
+ // stops it. No effect without a pad or motors.
+ void RumblePad(uint32_t index, uint16_t low, uint16_t high, uint32_t ms);

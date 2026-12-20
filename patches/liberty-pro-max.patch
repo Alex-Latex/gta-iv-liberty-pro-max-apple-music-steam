@@ -1,0 +1,3850 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f78bd5b..40a236b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -67,10 +67,14 @@ if(TARGET gtaiv_lifted)
+   # player's GTAIV.exe (tools/lift.sh writes them to generated/native/).
+   target_include_directories(gtaiv PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/generated")
+   target_sources(gtaiv PRIVATE src/achievements.cpp src/achievement_runtime.cpp)
++  target_sources(gtaiv PRIVATE src/steam_achievements.cpp)
+   if(APPLE)
+     target_sources(gtaiv PRIVATE src/achievement_overlay.mm)
++    target_sources(gtaiv PRIVATE src/music_radio.mm)
++    set_source_files_properties(src/music_radio.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+     target_link_libraries(gtaiv PRIVATE
+       "-framework CoreText" "-framework CoreGraphics" "-framework AudioToolbox")
++    target_link_libraries(gtaiv PRIVATE "-framework CoreAudio")
+   endif()
+   target_link_libraries(gtaiv PRIVATE recomp_runtime recomp_dsound recomp_bink
+                         recomp_dinput8 recomp_xinput recomp_d3d9 recomp_xlive
+diff --git a/docs/using.md b/docs/using.md
+index d60242d..e5cdefe 100644
+--- a/docs/using.md
++++ b/docs/using.md
+@@ -141,6 +141,47 @@ the game's audio settings. Tracks from 20 seconds to two hours long are
+ taken. The app the Builder makes and the iPad's and iPhone's read MP3 only;
+ one built with `install.sh` (Homebrew's full FFmpeg) also reads WMA.
+ 
++## Your Music playlist on a radio station (Mac)
++
++Songs from an Apple Music subscription are protected files: no other app can
++read them, so they cannot go in the User Music folder. This option does what
++the iPhone and iPad GTA ports do instead: it asks the **Music app** to play
++one of your own playlists while a station you choose is on, and pauses it
++when the radio stops (another station, out of the vehicle, the pause menu).
++Nothing is copied or converted.
++
++The music plays through the Music app, not through the game's own mixer, so
++it keeps its own volume (the Music app's) and the game does not lower it for
++dialogue or mute it outside the vehicle.
++
++**With AirPods or other Bluetooth headphones**, the game's Spatial Audio (on by
++default) can make the sound break up after a few minutes, the radio and the menus
++alike. This build keeps 150 ms more audio ready when the Mac's output is Bluetooth
++(Extras tab: "Spatial Audio: more buffer on Bluetooth", on by default; turn it off if
++you do not want the extra delay). Or turn off **Spatial Audio** in the same tab.
++
++**Turn Game Mode off for this.** In full screen macOS's Game Mode gives the
++game the priority and takes it from other apps, and the Music app then
++stutters (and AirPods sound odd, as Game Mode changes how they connect). With
++the game full screen, open the game controller icon in the menu bar and choose
++**Game Mode: Off**, or play in a window.
++
++1. In the Music app, make a playlist (for example "GTA IV").
++2. In the launcher's **Extras** tab, turn on **Music app on the radio**.
++   The first time, macOS asks to let Liberty Pro Max control Music: allow it
++   (System Settings > Privacy & Security > Automation).
++3. Tell it which playlist and which station:
++
++   ```
++   defaults write io.github.awis13.liberty-pro-max MusicPlaylist "GTA IV"
++   defaults write io.github.awis13.liberty-pro-max MusicStation -int 9
++   ```
++
++   The station's number is in the log (`~/Library/Logs/gtaiv.log`): tune in
++   the station you want (any, in a vehicle) and look for the line
++   `music: radio playing: station N`. Until you set one, the option only
++   writes those lines.
++
+ ## Bloom on Mac
+ 
+ In the launcher's **Advanced** tab, choose **On** or **Off** to control
+@@ -196,6 +237,23 @@ libraries require the Windows game. Get mod data from its original
+ distributor. Add mods before `install-ios.sh` to copy them to the iPad,
+ iPhone or Apple TV.
+ 
++## Steam achievements (Mac)
++
++Off until you turn on "Steam achievements" on the launcher's Extras tab
++(`GTAIV_STEAM_ACHIEVEMENTS=1`). If you own Grand Theft Auto IV: The Complete
++Edition on Steam (app 12210), each achievement you earn here is also unlocked
++on your Steam account. The Steam client for the Mac must be open and signed in;
++Steam shows you as playing while the game runs. Unlocks not sent yet wait in
++`~/Library/Application Support/gtaiv/steam_achievements_pending.txt`. A second
++checkbox (`GTAIV_STEAM_NOTIFY=1`) adds a macOS notification for each unlock.
++Lines in `~/Library/Logs/gtaiv.log` starting `steam:` say what happened.
++
++It is unofficial. It loads the Steam client's own `steamclient.dylib` and calls
++its interfaces by their position, so a Steam update can break it, and Valve has
++not approved it: use it at your own risk. Only new unlocks count. The ten Live
++multiplayer achievements have no Steam counterpart. Ids 1-40 are checked
++against the GTAMods list; the episodes' (51-65) are not tested.
++
+ ## Local achievements
+ 
+ The PC game reports an achievement through Games for Windows Live
+diff --git a/macos/Info.plist b/macos/Info.plist
+index d4ce5b0..60e316e 100644
+--- a/macos/Info.plist
++++ b/macos/Info.plist
+@@ -33,6 +33,11 @@
+ 	<true/>
+ 	<key>GCSupportsGameMode</key>
+ 	<true/>
++	<!-- The optional Music app radio (src/music_radio.mm) asks to control the Music app. -->
++	<key>NSAudioCaptureUsageDescription</key>
++	<string>Liberty Pro Max hears the Music app so that its playlist plays through the game's radio, with the radio's volume and the dialogue ducking.</string>
++	<key>NSAppleEventsUsageDescription</key>
++	<string>Liberty Pro Max starts and pauses a playlist in the Music app while you listen to the radio station you chose.</string>
+ 	<key>NSHighResolutionCapable</key>
+ 	<true/>
+ 	<key>NSSupportsAutomaticGraphicsSwitching</key>
+diff --git a/manifest/gtaiv.manifest b/manifest/gtaiv.manifest
+index 14de7a7..2523817 100644
+--- a/manifest/gtaiv.manifest
++++ b/manifest/gtaiv.manifest
+@@ -96,6 +96,11 @@ replace 00893870 RadioHud_Find       # a station without a radiohud.dat line: an
+ replace 00893920 RadioHud_DrawLogo   # and no logo drawn for it
+ replace 00896310 RadioHud_DrawWheelLogo  # the same, in the wheel (its fade still steps)
+ replace 00B564A0 RadioHud_DrawMenuLogo   # the same, the menus' deferred logo
++replace 00796B20 Voice_Stop   # the Music app bridge hears when a stream voice is stopped
++replace 007962B0 Voice_Kill
++replace 00796260 Voice_Shutdown   # a delayed kill is dropped when the voice goes
++replace 00796D20 Voice_Destroy
++replace 007D6380 Station_NextKind
+ hook 00895F59 00895F5E   # radio listening time: stations past the stats' 20 slots not counted (the save grew to hundreds of MB)
+ # Millisecond clocks and script timers keep their fractions (src/fixes.cpp).
+ hook 007CC06F 007CC075   # CTimer: the game's clock
+diff --git a/src/achievement_runtime.cpp b/src/achievement_runtime.cpp
+index b315090..878a2b3 100644
+--- a/src/achievement_runtime.cpp
++++ b/src/achievement_runtime.cpp
+@@ -2,6 +2,7 @@
+ // and still discards writes while enabled() is false.
+ 
+ #include "achievements.h"
++#include "steam_achievements.h"
+ 
+ #include "runtime/achievements.h"
+ 
+@@ -9,9 +10,13 @@
+ 
+ namespace {
+ 
+-bool On() { return gtaiv::achievements::Enabled(); }
++// Either the local store or the Steam sync wants the game's unlocks.
++bool On() { return gtaiv::achievements::Enabled() || gtaiv::steam_ach::Enabled(); }
+ 
+-void Record(uint32_t id) { (void)gtaiv::achievements::RecordUnlock(id); }
++void Record(uint32_t id) {
++  (void)gtaiv::achievements::RecordUnlock(id);  // does nothing while local achievements are off
++  gtaiv::steam_ach::OnUnlock(id);              // and this while the Steam sync is off
++}
+ 
+ std::vector<recomp::AchievementItem> Page(uint32_t start, uint32_t count) {
+   std::vector<recomp::AchievementItem> out;
+@@ -42,6 +47,7 @@ void GtaivInstallAchievements() {
+   handler.enum_label_chars = gtaiv::achievements::EnumLabelChars;
+   handler.enum_description_chars = gtaiv::achievements::EnumDescriptionChars;
+   recomp::SetAchievementHandler(handler);
++  gtaiv::steam_ach::EnsureStarted();  // connects now, so Steam shows the game being played
+ #if defined(__APPLE__)
+   GtaivInstallAchievementOverlay();
+ #endif
+diff --git a/src/fixes.cpp b/src/fixes.cpp
+index 48318a5..c3da73a 100644
+--- a/src/fixes.cpp
++++ b/src/fixes.cpp
+@@ -9,6 +9,7 @@
+ #include <unordered_map>
+ 
+ #include "hook_util.h"
++#include "music_radio.h"
+ #include "runtime/gfx/target_size.h"
+ #include "runtime/lifted.h"
+ #include "runtime/runtime.h"
+@@ -29,6 +30,11 @@ void f_00893870_lifted(Ctx& c);
+ void f_00893920_lifted(Ctx& c);
+ void f_00896310_lifted(Ctx& c);
+ void f_00B564A0_lifted(Ctx& c);
++void f_00796B20_lifted(Ctx& c);
++void f_007962B0_lifted(Ctx& c);
++void f_00796260_lifted(Ctx& c);
++void f_00796D20_lifted(Ctx& c);
++void f_007D6380_lifted(Ctx& c);
+ void f_00423BA0_lifted(Ctx& c);
+ 
+ // The sweep of a pool of objects (cdecl, keep-all flag) that ends it at
+@@ -196,6 +202,40 @@ void f_00B564A0(Ctx& c) {
+   f_00B564A0_lifted(c);
+ }
+ 
++// The stream voices' stop (00796B20) and kill (007962B0), thiscall, no arguments:
++// told to the Music app bridge (music_radio.h), then the game's own.
++void f_00796B20(Ctx& c) {
++  if (gtaiv::music_radio::Enabled()) gtaiv::music_radio::OnVoiceStop(4, c.ecx);
++  f_00796B20_lifted(c);
++}
++void f_007962B0(Ctx& c) {
++  if (gtaiv::music_radio::Enabled()) {
++    gtaiv::music_radio::OnVoiceStop(5, c.ecx);
++    if (!gtaiv::music_radio::OnVoiceKill(c.ecx)) {
++      c.esp += 4;  // ret: the kill waits
++      return;
++    }
++  }
++  f_007962B0_lifted(c);
++}
++
++// The voice's shutdown (00796260) and destructor (00796D20): a kill waiting on it is dropped.
++void f_00796260(Ctx& c) {
++  if (gtaiv::music_radio::Enabled()) gtaiv::music_radio::OnVoiceGone(c.ecx);
++  f_00796260_lifted(c);
++}
++// What the station does after a track (0x7D6380, thiscall, one argument): the kind of what comes next.
++void f_007D6380(Ctx& c) {
++  const uint32_t station = c.ecx;
++  f_007D6380_lifted(c);
++  if (gtaiv::music_radio::Enabled()) gtaiv::music_radio::OnNextKind(station, c.eax & 0xFF);
++}
++
++void f_00796D20(Ctx& c) {
++  if (gtaiv::music_radio::Enabled()) gtaiv::music_radio::OnVoiceGone(c.ecx);
++  f_00796D20_lifted(c);
++}
++
+ void f_00893870(Ctx& c) {
+   f_00893870_lifted(c);
+   if (!c.eax) c.eax = EmptyRadioHudRecord(c);
+@@ -213,6 +253,18 @@ void f_00893870(Ctx& c) {
+ // is held to the table: those stations' time is not counted.
+ void hook_00895F59(Ctx& c) {
+   constexpr int32_t kLastSlot = 19;
++  // Counted while a station plays: tells the Music app bridge (music_radio.h).
++  if (gtaiv::music_radio::Enabled()) {
++    const uint32_t index = Rd32(0x01171FBC);
++    const uint32_t st = Station(index);
++    gtaiv::music_radio::OnRadioPlaying(index, st ? StationHash(st) : 0);
++    for (int i = 0; i < 8; i++) {  // the delayed kills the game did not repeat
++      const uint32_t voice = gtaiv::music_radio::OverdueKill();
++      if (!voice) break;
++      c.ecx = voice;
++      CallGuest(c, 0x007962B0, {});
++    }
++  }
+   c.eax = uint32_t(std::min(int32_t(CallGuest(c, 0x00893E40, {})), kLastSlot));
+ }
+ 
+diff --git a/src/launcher_mac.mm b/src/launcher_mac.mm
+index 303616f..8789317 100644
+--- a/src/launcher_mac.mm
++++ b/src/launcher_mac.mm
+@@ -25,6 +25,7 @@
+ 
+ #include <algorithm>
+ #include <atomic>
++#import <CoreAudio/CoreAudio.h>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+@@ -88,6 +89,22 @@ Args ParseArgs(int argc, char** argv) {
+   return a;
+ }
+ 
++// True when the Mac's default sound output is Bluetooth (AirPods and the like).
++static bool DefaultOutputIsBluetooth() {
++  AudioObjectPropertyAddress a = {kAudioHardwarePropertyDefaultOutputDevice,
++                                  kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
++  AudioDeviceID dev = kAudioObjectUnknown;
++  UInt32 size = sizeof(dev);
++  if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, nullptr, &size, &dev) != noErr ||
++      dev == kAudioObjectUnknown)
++    return false;
++  a.mSelector = kAudioDevicePropertyTransportType;
++  UInt32 t = 0;
++  size = sizeof(t);
++  if (AudioObjectGetPropertyData(dev, &a, 0, nullptr, &size, &t) != noErr) return false;
++  return t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE;
++}
++
+ // Stores a choice only where it is not the default (RegisterDefaults; a
+ // key without one reads as 0): an option left at its default follows it
+ // when a later version changes it.
+@@ -453,6 +470,7 @@ @interface GtaivLauncher : NSObject <NSApplicationDelegate, NSWindowDelegate, NS
+ @property(strong) NSPopUpButton* display;
+ @property(strong) NSPopUpButton* vsync;
+ @property(strong) NSPopUpButton* frameLimit;
++@property(strong) NSPopUpButton* musicTalk;
+ @property(strong) NSPopUpButton* language;
+ @property(strong) NSPopUpButton* antialiasing;
+ @property(strong) NSPopUpButton* metalfxScale;
+@@ -729,6 +747,15 @@ - (void)build:(NSUserDefaults*)d {
+       fixesLabelled = YES;
+     }
+   }
++  // The Music app radio: how many songs in a row before the station's talk.
++  self.musicTalk = [self popup:@[ @"1 song, then a talk", @"Up to 2 songs, then a talk", @"Up to 3 songs, then a talk",
++                                  @"Up to 4 songs, then a talk", @"Up to 5 songs, then a talk" ]
++                      selected:std::clamp<NSInteger>([d objectForKey:@"MusicSongsBeforeTalk"] ? [d integerForKey:@"MusicSongsBeforeTalk"] : 0, 0, 4)];  // 1 song, as the game does, by default
++  {
++    NSStackView* talkRow = [NSStackView stackViewWithViews:@[ [self label:@"Music app radio, songs in a row:"], self.musicTalk ]];
++    talkRow.spacing = 10;
++    [extraRows addObject:@[ talkRow ]];
++  }
+   NSGridView* extras = [NSGridView gridViewWithViews:extraRows];
+   extras.rowSpacing = 10;
+   // The note is indented under its checkbox.
+@@ -1004,6 +1031,7 @@ - (void)play:(id)sender {
+   Store(d, kOverNotchKey, @(self.overNotch.state == NSControlStateValueOn));
+   Store(d, kVsyncKey, @(self.vsync.indexOfSelectedItem));
+   Store(d, kFrameLimitKey, @(self.frameLimit.indexOfSelectedItem));
++  Store(d, @"MusicSongsBeforeTalk", @(self.musicTalk.indexOfSelectedItem));
+   [d setObject:LauncherLanguageCode(self.language.indexOfSelectedItem) forKey:kGameLanguageKey];
+   Store(d, kAntiAliasingKey, @(self.antialiasing.indexOfSelectedItem));
+   Store(d, kMetalFXScaleKey, @(self.metalfxScale.indexOfSelectedItem));
+@@ -1145,6 +1173,10 @@ void RunLauncherIfWanted(int argc, char** argv) {
+     if ([d objectForKey:kMetalFXKey] && ![d objectForKey:kAntiAliasingKey])
+       [d setInteger:[d boolForKey:kMetalFXKey] ? 2 : 0 forKey:kAntiAliasingKey];
+     RegisterDefaults(d);
++    // Over Bluetooth, Spatial Audio is off unless the player turned it on: the music of the Music app radio is
++    // captured and written into the game's radio, and the spatial mix over Bluetooth can break it up.
++    // A choice the player made (stored) stays.
++    if (DefaultOutputIsBluetooth()) [d registerDefaults:@{@"SpatialAudio" : @NO}];
+     // Earlier versions stored every option on Play, the defaults too, so a
+     // default changed later never reached them. Once: the options whose
+     // default went from on to off are cleared if on, and every value equal
+diff --git a/src/launcher_options.h b/src/launcher_options.h
+index 0feff1c..176fe11 100644
+--- a/src/launcher_options.h
++++ b/src/launcher_options.h
+@@ -297,11 +297,15 @@ const Fix kFixes[] = {
+     {@"PadIcons", "GTAIV_PAD_ICONS", @"Pad icons: PlayStation, Xbox One and Switch buttons on screen, for the first connected pad (needs their textures in the update folder)", false, true},
+     {@"NowPlaying", "GTAIV_NOW_PLAYING", @"Now playing: in a vehicle, the song and artist on the radio (as ZiT names them) on screen when you get in, retune or the song changes", false, true},
+     {@"PadFeedback", "GTAIV_PAD_FEEDBACK", @"DualSense: adaptive triggers when driving and with a gun in hand, light bar flashes red and blue while wanted", false, true},
++    {@"MusicRadio", "GTAIV_MUSIC_RADIO", @"Music app on the radio (Mac): play one of your Music playlists on a station you choose (see docs/using.md)", false, true},
+     {@"SpatialAudio", "GTAIV_SPATIAL_AUDIO", @"Spatial Audio: the game's 5.1 sound around your head, with head tracking on AirPods", true, true},
++    {@"SpatialBluetoothBuffer", "GTAIV_SPATIAL_BT_BUFFER", @"Spatial Audio: more buffer on Bluetooth (150 ms: fewer cuts on AirPods, a little more delay)", true, true},
+     {@"PhoneCheats", "GTAIV_PHONE_CHEATS", @"Phone cheats: beta gloves (458-555-0100), beta hair (288-555-0100)", false, true},
+     {@"PlayerFullDamage", "GTAIV_PLAYER_FULL_DAMAGE", @"Full damage: the player takes bullet damage ×3, explosion, fire and thrown object damage ×1.5", false, true},
+     {@"Achievements", "GTAIV_ACHIEVEMENTS", @"Achievements (local)", false, true},
+     {@"Trainer", "GTAIV_TRAINER", @"Trainer: F4 opens a menu (god mode, wanted level, cars, weather, teleport), F5 to F9 quick keys; achievements are not recorded while it is on (Mac)", false, true},
++    {@"SteamAchievements", "GTAIV_STEAM_ACHIEVEMENTS", @"Steam achievements (Mac): unlock them on your Steam account (needs the game on Steam and the Steam client open; unofficial, at your own risk)", false, true},
++    {@"SteamNotify", "GTAIV_STEAM_NOTIFY", @"Steam achievements: also show a macOS notification for each unlock (needs Steam achievements)", false, true},
+ };
+ 
+ // The options that need the extended shaders (Fix::hidden): not shown, as
+@@ -336,7 +340,16 @@ inline const Fix& ShownFix(NSInteger row) {
+ // and iPhone the system spatialises the game's stereo itself; main.cpp
+ // keeps it off there whatever is stored).
+ inline bool IpadExtraShown(const Fix& f) {
+-  return f.extra && ![f.key isEqualToString:@"SpatialAudio"] && ![f.key isEqualToString:@"Trainer"];
++  if (!f.extra) return false;
++  if ([f.key isEqualToString:@"SpatialAudio"] || [f.key isEqualToString:@"Trainer"]) return false;
++  // Extras of the Mac only (each feature adds its line below its marker):
++  // -- Spatial Audio --
++  if ([f.key isEqualToString:@"SpatialBluetoothBuffer"]) return false;
++  // -- Steam achievements --
++  if ([f.key isEqualToString:@"SteamAchievements"] || [f.key isEqualToString:@"SteamNotify"]) return false;
++  // -- Music app radio --
++  if ([f.key isEqualToString:@"MusicRadio"]) return false;
++  return true;
+ }
+ inline NSInteger ExtraCount() {
+   NSInteger n = 0;
+@@ -551,6 +564,61 @@ void ApplyOptions(NSUserDefaults* d) {
+   setenv("GTAIV_STUN_PUNCH", [d boolForKey:kStunPunchKey] ? "1" : "0", 1);
+   setenv("GTAIV_EXECUTIONS", [d boolForKey:kExecutionsKey] ? "1" : "0", 1);
+   for (const Fix& f : kFixes) setenv(f.env, [d boolForKey:f.key] ? "1" : "0", 1);
++  // The Music app bridge (music_radio.h): its playlist and station, if set
++  // (defaults write io.github.awis13.liberty-pro-max MusicPlaylist "name").
++  if (NSString* pl = [d stringForKey:@"MusicPlaylist"]; pl.length) setenv("GTAIV_MUSIC_PLAYLIST", pl.UTF8String, 1);
++  else unsetenv("GTAIV_MUSIC_PLAYLIST");
++  // Debugging and level of the Music app bridge (defaults write ... MusicVerbose -bool true,
++  // MusicGainDb -float 3).
++  if ([d boolForKey:@"MusicVerbose"]) setenv("GTAIV_MUSIC_VERBOSE", "1", 1);
++  else unsetenv("GTAIV_MUSIC_VERBOSE");
++  // Songs in a row before the station's talk (the Extras tab): 0 to 4 are 1 to 5 songs.
++  {
++    const NSInteger i = std::clamp<NSInteger>([d objectForKey:@"MusicSongsBeforeTalk"] ? [d integerForKey:@"MusicSongsBeforeTalk"] : 0, 0, 4);  // 1 song, as the game does, by default
++    setenv("GTAIV_MUSIC_SONGS_PER_TALK", std::to_string(int(i) + 1).c_str(), 1);
++  }
++  if ([d objectForKey:@"MusicGainDb"]) setenv("GTAIV_MUSIC_GAIN_DB", std::to_string([d floatForKey:@"MusicGainDb"]).c_str(), 1);
++  else unsetenv("GTAIV_MUSIC_GAIN_DB");
++  if ([d objectForKey:@"MusicStation"]) setenv("GTAIV_MUSIC_STATION", std::to_string([d integerForKey:@"MusicStation"]).c_str(), 1);
++  else unsetenv("GTAIV_MUSIC_STATION");
++  // Dolby Atmos is turned Off in the Music app while the radio plays, and put back after (on unless
++  // defaults write io.github.awis13.liberty-pro-max MusicAtmosOff -bool false).
++  if ([d objectForKey:@"MusicAtmosOff"] && ![d boolForKey:@"MusicAtmosOff"]) setenv("GTAIV_MUSIC_ATMOS_OFF", "0", 1);
++  else unsetenv("GTAIV_MUSIC_ATMOS_OFF");
++  // The capture of the Music app has drift compensation (macOS resamples it to follow a clock); with
++  // a Bluetooth output that can be heard as speed changes (defaults write ... MusicTapDrift -bool false).
++  if ([d objectForKey:@"MusicTapDrift"] && ![d boolForKey:@"MusicTapDrift"]) setenv("GTAIV_MUSIC_TAP_DRIFT", "0", 1);
++  else unsetenv("GTAIV_MUSIC_TAP_DRIFT");
++  // The clock of the capture of the Music app: "builtin" is the Mac's built-in output (steady, unlike a
++  // Bluetooth output's): defaults write ... MusicClock builtin.
++  if ([[d stringForKey:@"MusicClock"] isEqualToString:@"builtin"]) setenv("GTAIV_MUSIC_CLOCK", "builtin", 1);
++  else unsetenv("GTAIV_MUSIC_CLOCK");
++  // The music already written in the radio's ring is written again each pass (the game may take it back):
++  // defaults write ... MusicRepair -bool false leaves it as it was.
++  if ([d objectForKey:@"MusicRepair"] && ![d boolForKey:@"MusicRepair"]) setenv("GTAIV_MUSIC_REPAIR", "0", 1);
++  else unsetenv("GTAIV_MUSIC_REPAIR");
++  // The music's fade-out when the game ends the radio's voice: none by default;
++  // defaults write ... MusicFadeMs -int 1500 brings the old one back.
++  if ([d integerForKey:@"MusicFadeMs"] > 0) setenv("GTAIV_MUSIC_FADE_MS", [[NSString stringWithFormat:@"%ld", (long)[d integerForKey:@"MusicFadeMs"]] UTF8String], 1);
++  else unsetenv("GTAIV_MUSIC_FADE_MS");
++  // The short gaps the tap leaves in the Music app's audio are covered by default:
++  // defaults write ... MusicConceal -bool false leaves them as they come.
++  if ([d objectForKey:@"MusicConceal"] && ![d boolForKey:@"MusicConceal"]) setenv("GTAIV_MUSIC_CONCEAL", "0", 1);
++  else unsetenv("GTAIV_MUSIC_CONCEAL");
++  // Automatic gain on the music (the stations' level whatever the volumes): on by default;
++  // defaults write ... MusicAutoGain -bool false goes back to the fixed MusicGainDb, and
++  // MusicTargetDb -float -15 sets the level it aims for.
++  if ([d objectForKey:@"MusicAutoGain"] && ![d boolForKey:@"MusicAutoGain"]) setenv("GTAIV_MUSIC_AUTO_GAIN", "0", 1);
++  else unsetenv("GTAIV_MUSIC_AUTO_GAIN");
++  // Silence kept after each song's silent track (default none; MusicMarginMs -int 5000 is the old 5 s).
++  if ([d objectForKey:@"MusicMarginMs"]) setenv("GTAIV_MUSIC_MARGIN_MS", [[NSString stringWithFormat:@"%ld", (long)[d integerForKey:@"MusicMarginMs"]] UTF8String], 1);
++  else unsetenv("GTAIV_MUSIC_MARGIN_MS");
++  if ([d objectForKey:@"MusicTargetDb"]) setenv("GTAIV_MUSIC_TARGET_DB", std::to_string([d floatForKey:@"MusicTargetDb"]).c_str(), 1);
++  else unsetenv("GTAIV_MUSIC_TARGET_DB");
++  // To hear what the capture of the Music app gets: it is saved as a WAV file in ~/Library/Logs when
++  // the capture stops (defaults write ... MusicDump -bool true).
++  if ([d boolForKey:@"MusicDump"]) setenv("GTAIV_MUSIC_DUMP", "1", 1);
++  else unsetenv("GTAIV_MUSIC_DUMP");
+   setenv("GTAIV_ACHIEVEMENT_STYLE",
+          AchievementStyleKeys()[AchievementStyleIndex([d stringForKey:kAchievementStyleKey])].UTF8String, 1);
+   setenv("GTAIV_ACHIEVEMENT_POSITION",
+@@ -559,6 +627,10 @@ void ApplyOptions(NSUserDefaults* d) {
+     const NSInteger v = std::clamp<NSInteger>([d integerForKey:sc.key], 0, NSInteger(sc.items.count) - 1);
+     setenv(sc.env, std::to_string(v).c_str(), 1);
+   }
++  // More audio kept ready before the output, for Bluetooth that stalls now and then: the spatial
++  // output's ring (defaults write ... SpatialBufferMs -int 200; 0 to 500; wins over the Bluetooth checkbox).
++  if ([d integerForKey:@"SpatialBufferMs"] > 0) setenv("RECOMP_AUDIO_EXTRA_MS", [[NSString stringWithFormat:@"%ld", (long)[d integerForKey:@"SpatialBufferMs"]] UTF8String], 1);
++  else unsetenv("RECOMP_AUDIO_EXTRA_MS");
+ 
+ }
+ 
+diff --git a/src/main.cpp b/src/main.cpp
+index d591bf4..5d08e20 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -19,6 +19,7 @@
+ #include <string>
+ #include <vector>
+ 
++#include "music_radio.h"
+ #include "game_args.h"
+ #include "game_exe.h"
+ #include "language.h"
+@@ -33,8 +34,26 @@
+ #include "runtime/runtime.h"
+ 
+ #if defined(__APPLE__)
++#include <CoreAudio/CoreAudio.h>
+ #include <CoreFoundation/CoreFoundation.h>
+ #include <TargetConditionals.h>
++
++// True when the Mac's default sound output is Bluetooth (AirPods and the
++// like). The game opens its output once, at start, so this is read once.
++static bool DefaultOutputIsBluetooth() {
++  AudioObjectPropertyAddress a = {kAudioHardwarePropertyDefaultOutputDevice,
++                                  kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
++  AudioDeviceID dev = kAudioObjectUnknown;
++  UInt32 size = sizeof(dev);
++  if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, nullptr, &size, &dev) != noErr ||
++      dev == kAudioObjectUnknown)
++    return false;
++  a.mSelector = kAudioDevicePropertyTransportType;
++  UInt32 t = 0;
++  size = sizeof(t);
++  if (AudioObjectGetPropertyData(dev, &a, 0, nullptr, &size, &t) != noErr) return false;
++  return t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE;
++}
+ #endif
+ #if TARGET_OS_IOS || TARGET_OS_TV
+ // iPad, iPhone and Apple TV: SDL owns UIKit's startup and calls main (SDL_main) on
+@@ -326,7 +345,18 @@ int main(int argc, char** argv) {
+   // is given the port's reading of the option, so that the two agree (a
+   // bare start without the launcher included).
+ #if defined(__APPLE__) && !GTAIV_IOS
+-  setenv("GTAIV_SPATIAL_AUDIO", OptionOn("GTAIV_SPATIAL_AUDIO", true) ? "1" : "0", 1);
++  {
++    const bool spatial = OptionOn("GTAIV_SPATIAL_AUDIO", true);
++    // Over Bluetooth the spatial mix can break up now and then: the audio ring keeps 150 ms more ready
++    // there (the runtime's RECOMP_AUDIO_EXTRA_MS; one set by hand is kept). The Extras checkbox
++    // "Spatial Audio: more buffer on Bluetooth" (GTAIV_SPATIAL_BT_BUFFER) turns it off.
++    if (spatial && OptionOn("GTAIV_SPATIAL_BT_BUFFER", true) && !std::getenv("RECOMP_AUDIO_EXTRA_MS") &&
++        DefaultOutputIsBluetooth()) {
++      setenv("RECOMP_AUDIO_EXTRA_MS", "150", 1);
++      std::fprintf(stderr, "spatial audio: the sound output is Bluetooth, 150 ms more buffer\n");
++    }
++    setenv("GTAIV_SPATIAL_AUDIO", spatial ? "1" : "0", 1);
++  }
+ #else
+   setenv("GTAIV_SPATIAL_AUDIO", "0", 1);
+ #endif
+@@ -416,11 +446,13 @@ int main(int argc, char** argv) {
+   game.wvp_register = 8;
+   game.depth_planes = recomp::gen::GtaivDepthPlanes;
+ #if !GTAIV_IOS
++  gtaiv::music_radio::OnStartup();
+   // Saves to the player's iPad and Apple TV (save_sync_mac.mm).
+   game.before_exit = [] {
+ #ifdef GTAIV_PGO_GENERATE
+     WriteProfile();
+ #endif
++    gtaiv::music_radio::OnExit();
+     recomp::gen::GtaivPadFeedbackExit();
+     GtaivCloudSavesFlush();
+     GtaivSyncSaves("after the game");
+diff --git a/src/music_radio.h b/src/music_radio.h
+new file mode 100644
+index 0000000..8f70046
+--- /dev/null
++++ b/src/music_radio.h
+@@ -0,0 +1,54 @@
++// Your own music on a radio station, played by the Music app (Mac only).
++//
++// Independence FM reads MP3 files from the game's User Music folder. Songs
++// from an Apple Music subscription are protected files that no other app can
++// read, so this does what the iPhone and iPad GTA ports do: it asks the Music
++// app to play one of the player's own playlists, and nothing is copied or
++// converted. The game's radio keeps working as it always did; this only
++// starts the playlist while the chosen station is tuned in and playing, and
++// pauses it when the radio stops (another station, out of the vehicle, the
++// pause menu, a cutscene).
++//
++// Off unless GTAIV_MUSIC_RADIO=1 (the launcher's Extras tab).
++//   GTAIV_MUSIC_PLAYLIST  the playlist's name (default "GTA IV")
++//   GTAIV_MUSIC_STATION   the station's index, as the log shows it (see
++//                         docs/using.md); without it the module only logs
++//                         the stations as they are tuned in
++#pragma once
++
++#include <cstdint>
++
++namespace gtaiv::music_radio {
++
++// Whether the player turned it on.
++bool Enabled();
++
++// Called by the game's thread each time the radio's listening time is counted
++// (while a station is playing): its index and name hash. Cheap; never waits
++// for the Music app.
++void OnRadioPlaying(uint32_t station_index, uint32_t station_hash);
++void OnNextKind(uint32_t station, uint32_t kind);  // the station's decision of what follows a track
++// A stream voice of the game is being stopped (kind 4 = stop, 5 = kill): logged for the diagnosis.
++void OnVoiceStop(int kind, uint32_t voice);
++// The game kills a stream voice: false = not yet (the music fades out first), the game asks again.
++bool OnVoiceKill(uint32_t voice);
++// A voice whose delayed kill the game did not ask for again (0 = none): the caller kills it.
++uint32_t OverdueKill();
++// The game destroys (or shuts down) a voice.
++void OnVoiceGone(uint32_t voice);
++
++// Called as the game starts: asks for the Music app's permission now (the
++// player is asked once, before playing, and not in the middle of a game).
++void OnStartup();
++
++// Called as the game exits: pauses the Music app and lets go of it.
++void OnExit();
++
++// The placeholder track's file is read to its end when the Music app's song is
++// over (src/paul.cpp's file wrappers).
++bool EndOfTrackRequested();
++void OnTrackOpened();
++// What the file wrappers see of the user-music files, for the log.
++void LogUserMusic(const char* what, uint32_t handle, uint32_t a, uint32_t b);  // a user-music file was opened: a new track
++
++}  // namespace gtaiv::music_radio
+diff --git a/src/music_radio.mm b/src/music_radio.mm
+new file mode 100644
+index 0000000..b2a35a3
+--- /dev/null
++++ b/src/music_radio.mm
+@@ -0,0 +1,2598 @@
++// See music_radio.h.
++//
++// Two parts, both only while the chosen station is tuned in and playing (the
++// game's own listening-time hook, fixes.cpp, tells us):
++//
++//  1. Control: the Music app is told to play the player's playlist, and to
++//     pause when the radio stops.
++//  2. Capture (Mac 14.2+): the Music app's output is heard by a Core Audio
++//     process tap and written, 0.2 s ahead of the mixer's cursor, into the
++//     ring buffers the game's radio voices play from, so the game's own mixer
++//     gives it the radio's volume, the muffling outside the vehicle, the
++//     ducking under dialogue and the pause. While it is tapped the Music app
++//     is silent on the speakers (the game plays it). If the tap cannot be had
++//     (no permission, an older macOS) the Music app simply plays on its own.
++//
++// The game's User Music folder gets one silent placeholder MP3 per song of the
++// playlist, made at start-up (MakePlaceholders): the game then runs a user-track
++// stream, and this module fills its voices with the captured audio instead of
++// the silence. The technique is that of macIV-spotify-radio (Danishjeet
++// Singh, MIT licence, https://github.com/DanishjeetSingh/macIV-spotify-radio),
++// which does it for Spotify: the game's stream slot and voice structures and
++// the idea of writing ahead of the mixer cursor are from there; the Music app
++// side is new here.
++#include "music_radio.h"
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cmath>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <ctime>
++#include <deque>
++#include <mutex>
++#include <random>
++#include <string>
++#include <thread>
++#include <map>
++#include <vector>
++
++#include "runtime/hle/input_state.h"
++#include "runtime/hle/xinput.h"
++#include "runtime/log.h"
++#include "runtime/runtime.h"
++
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
++
++#if defined(__APPLE__) && !TARGET_OS_IPHONE
++#import <CoreAudio/CoreAudio.h>
++#import <Foundation/Foundation.h>
++#import <AppKit/AppKit.h>
++#include <dlfcn.h>
++#include <libproc.h>
++#include <objc/message.h>
++
++#define MLOG(fmt, ...) ::recomp::WarnF("music: " fmt "\n", ##__VA_ARGS__)
++
++namespace gtaiv::music_radio {
++namespace {
++
++using Clock = std::chrono::steady_clock;
++
++int64_t NowMs() {
++  return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
++}
++
++// --- What the game's hook tells us -----------------------------------------
++
++std::atomic<int64_t> g_last_tick_ms{0};
++std::atomic<int32_t> g_station{-1};
++std::atomic<uint32_t> g_hash{0};
++std::atomic<bool> g_started{false};
++std::atomic<bool> g_stop{false};
++
++// How long without a tick before the radio counts as stopped. The listening
++// time is counted every frame the radio plays; this is short enough to follow
++// the pause menu.
++constexpr int64_t kSilenceMs = 700;
++
++int TargetStation() {
++  const char* e = std::getenv("GTAIV_MUSIC_STATION");
++  if (!e || !*e) return -1;
++  return std::atoi(e);
++}
++
++std::string PlaylistName() {
++  const char* e = std::getenv("GTAIV_MUSIC_PLAYLIST");
++  return (e && *e) ? e : "GTA IV";
++}
++
++bool Verbose() {
++  static const bool v = [] {
++    const char* e = std::getenv("GTAIV_MUSIC_VERBOSE");
++    return e && *e == '1';
++  }();
++  return v;
++}
++
++bool CaptureWanted() {
++  const char* e = std::getenv("GTAIV_MUSIC_CAPTURE");
++  return !(e && *e == '0');
++}
++
++// Drift compensation of the capture (on unless GTAIV_MUSIC_TAP_DRIFT=0): macOS then resamples the
++// Music app's audio all the time to follow a clock. With a steady clock (the Mac's speakers) that
++// is not heard; with a Bluetooth output (AirPods) it can be, as the song's speed going up and down.
++bool TapDriftWanted() {
++  const char* e = std::getenv("GTAIV_MUSIC_TAP_DRIFT");
++  return !(e && *e == '0');
++}
++
++// The gain applied to what the tap hears, in dB (default 0, -12..+12).
++float Gain() {
++  float db = 0;
++  if (const char* e = std::getenv("GTAIV_MUSIC_GAIN_DB")) db = float(std::atof(e));
++  db = std::fmax(-12.0f, std::fmin(12.0f, db));
++  return std::pow(10.0f, db / 20.0f);
++}
++
++// Automatic gain (default on): the music is brought to the level of the stations' own music whatever the
++// Mac's volume and the Music app's are. GTAIV_MUSIC_AUTO_GAIN=0 leaves the fixed gain above.
++bool AutoGainOn() {
++  const char* e = std::getenv("GTAIV_MUSIC_AUTO_GAIN");
++  return !(e && *e == '0');
++}
++float AutoGainTargetDb() {
++  float db = -15.0f;
++  if (const char* e = std::getenv("GTAIV_MUSIC_TARGET_DB")) db = float(std::atof(e));
++  return std::fmax(-30.0f, std::fmin(-6.0f, db));
++}
++
++// --- The Music app (AppleScript) -------------------------------------------
++
++std::string Escaped(const std::string& s) {
++  std::string out;
++  for (char c : s) {
++    if (c == '\n' || c == '\r') continue;
++    if (c == '\\' || c == '"') out += '\\';
++    out += c;
++  }
++  return out;
++}
++
++// Runs one script; false (the reason logged once) if it failed. The first run
++// makes macOS ask the player to let the game control the Music app.
++bool RunScript(const std::string& source, bool* denied) {
++  @autoreleasepool {
++    NSAppleScript* script = [[NSAppleScript alloc] initWithSource:[NSString stringWithUTF8String:source.c_str()]];
++    NSDictionary* error = nil;
++    [script executeAndReturnError:&error];
++    if (!error) return true;
++    const int code = [error[NSAppleScriptErrorNumber] intValue];
++    static std::atomic<bool> told{false};
++    if (!told.exchange(true)) {
++      NSString* m = error[NSAppleScriptErrorMessage];
++      MLOG("the Music app did not do it (error %d: %s)", code, m ? m.UTF8String : "?");
++    }
++    // -1743: the player said no (System Settings > Privacy & Security > Automation).
++    if (code == -1743 && denied) *denied = true;
++    return false;
++  }
++}
++
++// Runs one script that returns text; empty if it failed.
++std::string RunScriptText(const std::string& source) {
++  @autoreleasepool {
++    NSAppleScript* script = [[NSAppleScript alloc] initWithSource:[NSString stringWithUTF8String:source.c_str()]];
++    NSDictionary* error = nil;
++    NSAppleEventDescriptor* r = [script executeAndReturnError:&error];
++    if (error || !r) return "";
++    NSString* t = [r stringValue];
++    return t ? std::string(t.UTF8String) : std::string();
++  }
++}
++
++// Where the Music app is in its song: milliseconds played, its length, and the
++// song's database id. False if it is not playing a song.
++bool PollSong(int64_t* pos_ms, int64_t* dur_ms, int64_t* id) {
++  const std::string r = RunScriptText(
++      "tell application \"Music\"\n"
++      "  if player state is not playing then return \"\"\n"
++      "  set p to (player position * 1000) as integer\n"
++      "  set d to (duration of current track * 1000) as integer\n"
++      "  set i to database ID of current track\n"
++      "  return (p as string) & \"|\" & (d as string) & \"|\" & (i as string)\n"
++      "end tell");
++  long long p = 0, d = 0, i = 0;
++  if (std::sscanf(r.c_str(), "%lld|%lld|%lld", &p, &d, &i) != 3 || d <= 0) return false;
++  *pos_ms = p;
++  *dur_ms = d;
++  *id = i;
++  return true;
++}
++
++// Pauses the Music app and moves it on to the next song, left paused: the
++// station's talk comes between songs, the next one starts after it.
++void PauseForTalk() {
++  RunScript(
++      "tell application \"Music\"\n"
++      "  pause\n"
++      "  try\n"
++      "    next track\n"
++      "  end try\n"
++      "  pause\n"
++      "end tell",
++      nullptr);
++}
++
++bool LaunchMusic(bool* denied) {
++  return RunScript("if application \"Music\" is not running then\n  tell application \"Music\" to launch\nend if", denied);
++}
++
++bool StartPlaylist(bool* denied) {
++  const std::string name = Escaped(PlaylistName());
++  // What it is told to do depends on where it was left. Paused by this module
++  // (the radio went off, or the station's talk): resume the same song. The
++  // first time in a session the playlist starts again, shuffled by songs (a
++  // radio does not play an artist's songs in a row, nor start on the same one).
++  static std::atomic<bool> ours{false};
++  const bool resume_ours = ours.load();
++  const bool ok = RunScript(
++      std::string("tell application \"Music\"\n"
++                  "  try\n"
++                  "    set shuffle mode to songs\n"
++                  "  end try\n"
++                  "  set shuffle enabled to true\n"
++                  "  set resumed to false\n"
++                  "  try\n"
++                  "    if player state is paused then\n") +
++          (resume_ours ? "      set okToResume to true\n" : "      set okToResume to false\n") +
++          "      if okToResume then\n"
++          "        play\n"
++          "        set resumed to true\n"
++          "      end if\n"
++          "    else if player state is playing then\n"
++          "      set resumed to true\n"
++          "    end if\n"
++          "  end try\n"
++          "  if not resumed then\n"
++          // The playlist starts at a song of its own choosing (a plain play of
++          // it starts at its first song every time).
++          "    play playlist \"" + name + "\"\n"
++          // Not at its first song every time: some songs of the shuffled queue on
++          // (playing one song alone, the Music app goes on with songs of its own
++          // choosing that are not in the playlist).
++          "    try\n"
++          "      set n to count of tracks of playlist \"" + name + "\"\n"
++          "      if n > 1 then\n"
++          "        repeat (random number from 0 to (n - 1)) times\n"
++          "          next track\n"
++          "        end repeat\n"
++          "      end if\n"
++          "    end try\n"
++          "  end if\n"
++          "end tell",
++      denied);
++  if (ok) ours = true;
++  return ok;
++}
++
++void PauseMusic(bool* denied) {
++  // Only if the Music app is open: pausing must not launch it.
++  RunScript(
++      "if application \"Music\" is running then\n"
++      "  tell application \"Music\"\n"
++      "    pause\n"
++      "  end tell\n"
++      "end if",
++      denied);
++}
++
++// Goes on with the song the Music app was paused on (the pause menu, the car): the same song at the same
++// place. False when it is not paused (then the caller starts a song of its own).
++bool ResumeMusic(bool* denied) {
++  return RunScript(
++      "if application \"Music\" is not running then error \"not running\"\n"
++      "tell application \"Music\"\n"
++      "  if player state is paused then\n"
++      "    play\n"
++      "  else\n"
++      "    error \"not paused\"\n"
++      "  end if\n"
++      "end tell",
++      denied);
++}
++
++// The song the game's placeholder track stands for: each song of the playlist
++// has a silent MP3 of its own length ("Apple Music <id>.mp3", made at start-up),
++// so the game's track ends where the song does and its talk follows.
++// The game opens a track's file before it plays it (and the next one while this
++// one plays): the opened songs wait here, in order, for their tracks to start.
++std::mutex g_open_mu;
++std::deque<int64_t> g_opened;
++std::atomic<int64_t> g_start_ms{0};  // where in its file the game's track started
++std::atomic<int64_t> g_song_end_ms{0};  // when the playing song ends (0: not known)
++// The placeholder is this much longer than its song (GTAIV_MUSIC_MARGIN_MS, default 0: no silence after
++// the song). Changing it changes every placeholder's length: a Complete Scan in the game follows.
++int64_t MarginMs() {
++  static const int64_t v = [] {
++    const char* e = std::getenv("GTAIV_MUSIC_MARGIN_MS");
++    return e ? std::max<int64_t>(0, std::min<int64_t>(10000, std::atoll(e))) : int64_t(0);
++  }();
++  return v;
++}
++std::atomic<int64_t> g_found_len_ms{0};  // the length of the file of the track being played
++std::mutex g_songs_mu;
++std::vector<std::pair<long long, long long>> g_songs;  // the playlist's songs: id, length (ms)
++// A placeholder file is a block of one or more songs played one after the other for one track of the game,
++// so that the station's talk comes after the block (songs per talk). Its id is its first song's.
++struct Block {
++  long long id = 0;
++  std::vector<std::pair<long long, long long>> songs;  // id, length (ms)
++  int64_t total = 0;
++};
++std::vector<Block> g_blocks;
++std::atomic<int64_t> g_cur_block{0};  // the block of the game's current track
++
++// How many songs the station plays in a row before a talk: 1, or up to 2 to 5 (random). The launcher sets 1, as the game does, by default.
++int SongsPerTalk() {
++  const char* e = std::getenv("GTAIV_MUSIC_SONGS_PER_TALK");
++  if (!e || !*e) return 1;
++  const int n = std::atoi(e);
++  return n < 1 || n > 5 ? 1 : n;
++}
++
++// The song a placeholder file of that length stands for (0: none or not sure).
++int64_t SongForLength(int64_t file_ms) {
++  std::lock_guard<std::mutex> l(g_songs_mu);
++  int64_t found = 0;
++  int n = 0;
++  for (auto& b : g_blocks) {
++    const int64_t mine = ((b.total + MarginMs() + 23) / 24) * 24;
++    if (std::llabs(mine - file_ms) <= 24) {
++      if (found != b.id) ++n;
++      found = b.id;
++    }
++  }
++  return n == 1 ? found : 0;
++}
++// Where a song starts in its block's file (ms), or -1.
++int64_t BlockStartOf(int64_t block_id, int64_t song_id) {
++  std::lock_guard<std::mutex> l(g_songs_mu);
++  for (auto& b : g_blocks) {
++    if (b.id != block_id) continue;
++    int64_t at = 0;
++    for (auto& s : b.songs) {
++      if (s.first == song_id) return at;
++      at += s.second;
++    }
++  }
++  return -1;
++}
++int64_t BlockTotalMs(int64_t block_id) {
++  std::lock_guard<std::mutex> l(g_songs_mu);
++  for (auto& b : g_blocks)
++    if (b.id == block_id) return b.total;
++  return 0;
++}
++// The song of a block that a place in its file falls in, and where in that song.
++void LocateInBlock(int64_t block_id, int64_t offset, long long* song, int64_t* in_song) {
++  std::lock_guard<std::mutex> l(g_songs_mu);
++  for (auto& b : g_blocks) {
++    if (b.id != block_id) continue;
++    int64_t at = 0;
++    for (size_t i = 0; i < b.songs.size(); ++i) {
++      if (offset < at + b.songs[i].second || i + 1 == b.songs.size()) {
++        *song = b.songs[i].first;
++        *in_song = std::clamp<int64_t>(offset - at, 0, b.songs[i].second);
++        return;
++      }
++      at += b.songs[i].second;
++    }
++  }
++}
++// The song before this one in its block (0: it is the first).
++long long PrevSongInBlock(int64_t block_id, int64_t song_id) {
++  std::lock_guard<std::mutex> l(g_songs_mu);
++  for (auto& b : g_blocks) {
++    if (b.id != block_id) continue;
++    for (size_t i = 1; i < b.songs.size(); ++i)
++      if (b.songs[i].first == song_id) return b.songs[i - 1].first;
++  }
++  return 0;
++}
++std::atomic<int> g_skip{0};  // +1: the next song, -1: the one before (asked by the d-pad or the keys)
++// The song after this one in its block (0: it is the last).
++long long NextSongInBlock(int64_t block_id, int64_t song_id) {
++  std::lock_guard<std::mutex> l(g_songs_mu);
++  for (auto& b : g_blocks) {
++    if (b.id != block_id) continue;
++    for (size_t i = 0; i + 1 < b.songs.size(); ++i)
++      if (b.songs[i].first == song_id) return b.songs[i + 1].first;
++  }
++  return 0;
++}
++int64_t SongLengthMs(int64_t id) {
++  std::lock_guard<std::mutex> l(g_songs_mu);
++  for (auto& x : g_songs)
++    if (x.first == id) return x.second;
++  return 0;
++}
++std::atomic<int64_t> g_track_left_ms{-1};  // what the game's track has left to run (its margin taken off)
++struct LastSong { int64_t id = 0, pos_ms = 0, at_ms = 0, dur_ms = 0; };
++std::mutex g_last_mu;
++LastSong g_last_song;   // the song that was playing, where it was, and when that was known
++std::atomic<int> g_streams{0};
++std::atomic<int> g_tune_streams{-1};  // g_streams when the station was tuned in
++std::atomic<int64_t> g_found_ms{0};   // when the current track's stream was found      // how many tracks' streams were found
++std::atomic<int64_t> g_play_id{0};  // the song playing for the game's current track
++
++void OnWmvOpen(const char* path) {
++  const char* a = path ? std::strstr(path, "Apple Music ") : nullptr;
++  if (!a) return;
++  const long long id = std::atoll(a + 12);
++  if (id <= 0) return;
++  std::lock_guard<std::mutex> l(g_open_mu);
++  if (!g_opened.empty() && g_opened.back() == id) return;
++  g_opened.push_back(id);
++  while (g_opened.size() > 8) g_opened.pop_front();
++  MLOG("the game opened the track of song %lld (%zu waiting)", id, g_opened.size());
++}
++
++// Plays one song of the playlist (the one whose track the game has just opened), from a place in it. Right
++// after "play" the Music app may not have the song loaded yet and a set position is lost (the song then starts
++// at its beginning: it was heard again): the position is set once it plays, and read back until it holds.
++bool PlaySong(int64_t id, int64_t offset_ms, bool* denied) {
++  const std::string name = Escaped(PlaylistName());
++  return RunScript(
++      "tell application \"Music\"\n"
++      "  play (first track of playlist \"" + name + "\" whose database ID is " + std::to_string((long long)id) + ")\n" +
++          "  try\n    set p to " + std::to_string((long long)offset_ms) + " / 1000\n"
++          "    if p > 1 then\n"
++          "      repeat 30 times\n"
++          "        try\n"
++          "          if player state is playing then\n"
++          "            set d to duration of current track\n"
++          "            if p > d - 5 then set p to 0\n"
++          "            set player position to p\n"
++          "            delay 0.1\n"
++          "            if (player position) > p - 2 then exit repeat\n"
++          "          end if\n"
++          "        end try\n"
++          "        delay 0.1\n"
++          "      end repeat\n"
++          "    end if\n  end try\n" +
++      "end tell",
++      denied);
++}
++
++// --- The tap on the Music app ----------------------------------------------
++
++constexpr uint32_t kRate = 48000;  // the game's radio voices
++constexpr size_t kRingFrames = kRate * 20;
++constexpr size_t kDumpFrames = size_t(kRate) * 180;  // GTAIV_MUSIC_DUMP: 3 minutes of the capture
++
++// The clock of the capture. By default its device has no clock of its own (it follows the one of the
++// Music app's output); GTAIV_MUSIC_CLOCK=builtin gives it the Mac's built-in output as its clock: steady
++// even when the Music app plays to a Bluetooth output (AirPods), whose timing is not.
++bool ClockBuiltIn() {
++  const char* e = std::getenv("GTAIV_MUSIC_CLOCK");
++  return e && std::strcmp(e, "builtin") == 0;
++}
++
++// The UID of the Mac's built-in output device (the speakers); nil if there is none.
++NSString* BuiltInOutputUID() {
++  AudioObjectPropertyAddress la = {kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
++  UInt32 sz = 0;
++  if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &la, 0, nullptr, &sz) != noErr || !sz) return nil;
++  std::vector<AudioObjectID> devs(sz / sizeof(AudioObjectID));
++  if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &la, 0, nullptr, &sz, devs.data()) != noErr) return nil;
++  for (AudioObjectID d : devs) {
++    UInt32 transport = 0, ts = sizeof(transport);
++    AudioObjectPropertyAddress ta = {kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
++    if (AudioObjectGetPropertyData(d, &ta, 0, nullptr, &ts, &transport) != noErr || transport != kAudioDeviceTransportTypeBuiltIn) continue;
++    UInt32 osz = 0;
++    AudioObjectPropertyAddress oa = {kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain};
++    if (AudioObjectGetPropertyDataSize(d, &oa, 0, nullptr, &osz) != noErr || !osz) continue;  // no output: the microphone
++    CFStringRef uid = nullptr;
++    UInt32 us = sizeof(uid);
++    AudioObjectPropertyAddress ua = {kAudioDevicePropertyDeviceUID, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
++    if (AudioObjectGetPropertyData(d, &ua, 0, nullptr, &us, &uid) == noErr && uid) return (__bridge_transfer NSString*)uid;
++  }
++  return nil;
++}
++
++// The system's default output, for the log: name, kind of connection and rate.
++std::string DefaultOutputInfo() {
++  AudioObjectID dev = 0;
++  UInt32 s = sizeof(dev);
++  AudioObjectPropertyAddress da = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
++  if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &da, 0, nullptr, &s, &dev) != noErr || !dev) return "none";
++  std::string name = "?";
++  CFStringRef cf = nullptr;
++  UInt32 ns = sizeof(cf);
++  AudioObjectPropertyAddress na = {kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
++  if (AudioObjectGetPropertyData(dev, &na, 0, nullptr, &ns, &cf) == noErr && cf) name = [(__bridge_transfer NSString*)cf UTF8String];
++  UInt32 tr = 0, ts = sizeof(tr);
++  AudioObjectPropertyAddress ta = {kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
++  AudioObjectGetPropertyData(dev, &ta, 0, nullptr, &ts, &tr);
++  Float64 rate = 0;
++  UInt32 rs = sizeof(rate);
++  AudioObjectPropertyAddress ra = {kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
++  AudioObjectGetPropertyData(dev, &ra, 0, nullptr, &rs, &rate);
++  const char code[5] = {char(tr >> 24), char(tr >> 16), char(tr >> 8), char(tr), 0};
++  char buf[220];
++  std::snprintf(buf, sizeof buf, "%s (connection '%s', %.0f Hz)", name.c_str(), code, rate);
++  return buf;
++}
++
++class Capture {
++ public:
++  bool Running() const { return running_.load(); }
++  uint64_t Written() const { return written_.load(std::memory_order_acquire); }
++  float TakeRawPeak() { return raw_peak_.exchange(0.0f); }
++  float LevelPower() const { return level_pow_.load(std::memory_order_relaxed); }
++  int TakeLongestSilenceMs() { return longest_silence_ms_.exchange(0); }
++  int TakeConcealed() { return concealed_.exchange(0); }
++
++  // The captured stereo frame at an absolute frame index, 0 if out of range.
++  void Frame(int64_t f, float* l, float* r) const {
++    const uint64_t w = Written();
++    if (f < 0 || uint64_t(f) >= w || w - uint64_t(f) > kRingFrames) {
++      *l = *r = 0;
++      return;
++    }
++    const size_t i = size_t(uint64_t(f) % kRingFrames) * 2;
++    *l = ring_[i];
++    *r = ring_[i + 1];
++  }
++
++  // Taps the Music app. False (why) if it could not: not running yet, no
++  // permission, an older macOS.
++  // probe: only to have macOS ask for the permission (the Music app need not be
++  // making sound yet).
++  bool Start(std::string* why, bool probe = false) {
++    std::lock_guard<std::mutex> lk(mu_);
++    if (running_) return true;
++    Class cls = NSClassFromString(@"CATapDescription");
++    using CreateFn = OSStatus (*)(id, AudioObjectID*);
++    using DestroyFn = OSStatus (*)(AudioObjectID);
++    static CreateFn create = reinterpret_cast<CreateFn>(dlsym(RTLD_DEFAULT, "AudioHardwareCreateProcessTap"));
++    static DestroyFn destroy = reinterpret_cast<DestroyFn>(dlsym(RTLD_DEFAULT, "AudioHardwareDestroyProcessTap"));
++    if (!cls || !create || !destroy) {
++      *why = "this macOS cannot tap an app's audio (14.2 or later is needed)";
++      return false;
++    }
++    NSMutableArray* procs = [NSMutableArray array];
++    AudioObjectPropertyAddress la = {kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyScopeGlobal,
++                                     kAudioObjectPropertyElementMain};
++    UInt32 sz = 0;
++    AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &la, 0, nullptr, &sz);
++    std::vector<AudioObjectID> all(sz / sizeof(AudioObjectID));
++    if (sz) AudioObjectGetPropertyData(kAudioObjectSystemObject, &la, 0, nullptr, &sz, all.data());
++    for (AudioObjectID p : all) {
++      CFStringRef bid = nullptr;
++      UInt32 s = sizeof(bid);
++      AudioObjectPropertyAddress a = {kAudioProcessPropertyBundleID, kAudioObjectPropertyScopeGlobal,
++                                      kAudioObjectPropertyElementMain};
++      if (AudioObjectGetPropertyData(p, &a, 0, nullptr, &s, &bid) != noErr || !bid) continue;
++      NSString* b = (__bridge_transfer NSString*)bid;
++      if (![b hasPrefix:@"com.apple.Music"]) continue;
++      UInt32 running = 0, rs = sizeof(running);
++      AudioObjectPropertyAddress ra = {kAudioProcessPropertyIsRunningOutput, kAudioObjectPropertyScopeGlobal,
++                                       kAudioObjectPropertyElementMain};
++      AudioObjectGetPropertyData(p, &ra, 0, nullptr, &rs, &running);
++      if (running || probe) [procs addObject:@(p)];
++    }
++    if (!procs.count) {
++      *why = "the Music app is not playing yet";
++      return false;
++    }
++    id desc = ((id(*)(id, SEL))objc_msgSend)(cls, @selector(alloc));
++    desc = ((id(*)(id, SEL, NSArray*))objc_msgSend)(desc, @selector(initStereoMixdownOfProcesses:), procs);
++    [desc setValue:@"Liberty Pro Max music radio" forKey:@"name"];
++    [desc setValue:@YES forKey:@"privateTap"];
++    [desc setValue:@2 forKey:@"muteBehavior"];  // CATapMutedWhenTapped: only the game plays it
++    OSStatus st = create(desc, &tap_);
++    if (st != noErr) {
++      *why = "macOS did not allow the audio tap (error " + std::to_string(int(st)) +
++             "); allow it in System Settings > Privacy & Security > Audio Recording";
++      tap_ = 0;
++      return false;
++    }
++    AudioStreamBasicDescription fmt = {};
++    {
++      AudioObjectPropertyAddress a = {kAudioTapPropertyFormat, kAudioObjectPropertyScopeGlobal,
++                                      kAudioObjectPropertyElementMain};
++      UInt32 s = sizeof(fmt);
++      AudioObjectGetPropertyData(tap_, &a, 0, nullptr, &s, &fmt);
++    }
++    if (fmt.mSampleRate < 8000 || !(fmt.mFormatFlags & kAudioFormatFlagIsFloat) || fmt.mChannelsPerFrame < 1) {
++      *why = "the tap's audio format is not one this knows";
++      destroy(tap_);
++      tap_ = 0;
++      return false;
++    }
++    in_rate_ = fmt.mSampleRate;
++    in_channels_ = fmt.mChannelsPerFrame;
++    interleaved_ = !(fmt.mFormatFlags & kAudioFormatFlagIsNonInterleaved);
++    NSString* uid = [[desc valueForKey:@"UUID"] UUIDString];
++    // With GTAIV_MUSIC_CLOCK=builtin the built-in output is the device's clock (and the tap, which follows
++    // the Music app's own output, is resampled to it: its drift compensation is then needed).
++    NSString* clock_uid = ClockBuiltIn() ? BuiltInOutputUID() : nil;
++    const bool drift = clock_uid ? true : TapDriftWanted();
++    NSMutableDictionary* agg = [@{
++      @kAudioAggregateDeviceNameKey: @"Liberty Pro Max music radio",
++      @kAudioAggregateDeviceUIDKey: [[NSUUID UUID] UUIDString],
++      @kAudioAggregateDeviceIsPrivateKey: @YES,
++      @kAudioAggregateDeviceTapAutoStartKey: @YES,
++      @kAudioAggregateDeviceTapListKey: @[ @{ @kAudioSubTapUIDKey: uid, @kAudioSubTapDriftCompensationKey: @(drift) } ],
++    } mutableCopy];
++    if (clock_uid) {
++      agg[@kAudioAggregateDeviceMainSubDeviceKey] = clock_uid;
++      agg[@kAudioAggregateDeviceSubDeviceListKey] = @[ @{ @kAudioSubDeviceUIDKey: clock_uid } ];
++    } else if (ClockBuiltIn()) {
++      MLOG("the built-in output was not found: the capture keeps its own clock");
++    }
++    st = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)agg, &dev_);
++    if (st != noErr) {
++      *why = "could not make the capture device (error " + std::to_string(int(st)) + ")";
++      destroy(tap_);
++      tap_ = 0;
++      dev_ = 0;
++      return false;
++    }
++    phase_ = 0;
++    last_l_ = last_r_ = 0;
++    dump_n_ = 0;
++    if (DumpWanted()) {  // (the radio's own capture is a "probe" one too: a file is only made for 5 s or more)
++      if (dump_.empty()) dump_.assign(kDumpFrames * 2, 0.0f);
++      dumping_ = true;
++    }
++    // The capture's thread at the highest priority: if macOS serves it late, the Music app's audio has gaps.
++    queue_ = dispatch_queue_create(
++        "music-radio-tap", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
++    st = AudioDeviceCreateIOProcIDWithBlock(
++        &proc_, dev_, queue_,
++        ^(const AudioTimeStamp*, const AudioBufferList* in, const AudioTimeStamp*, AudioBufferList*, const AudioTimeStamp*) {
++          OnAudio(in);
++        });
++    if (st == noErr) st = AudioDeviceStart(dev_, proc_);
++    if (st != noErr) {
++      *why = "could not start the capture (error " + std::to_string(int(st)) + ")";
++      StopLocked();
++      return false;
++    }
++    running_ = true;
++    if (clock_uid) {
++      // The capture device runs at the clock's rate, not the tap's: what its callbacks carry is at that rate.
++      Float64 agg_rate = 0;
++      UInt32 ars = sizeof(agg_rate);
++      AudioObjectPropertyAddress rra = {kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
++      if (AudioObjectGetPropertyData(dev_, &rra, 0, nullptr, &ars, &agg_rate) == noErr && agg_rate > 8000) in_rate_ = agg_rate;
++    }
++    MLOG("capturing the Music app (%.0f Hz, %u ch, drift compensation %s, clock %s); the system's output: %s", in_rate_,
++         unsigned(in_channels_), drift ? "on" : "off", clock_uid ? "the built-in output's" : "its own", DefaultOutputInfo().c_str());
++    return true;
++  }
++
++  void Stop() {
++    std::lock_guard<std::mutex> lk(mu_);
++    if (running_ || tap_ || dev_) MLOG("stopped capturing the Music app (it plays on the speakers again)");
++    StopLocked();
++  }
++
++ private:
++  void StopLocked() {
++    using DestroyFn = OSStatus (*)(AudioObjectID);
++    static DestroyFn destroy = reinterpret_cast<DestroyFn>(dlsym(RTLD_DEFAULT, "AudioHardwareDestroyProcessTap"));
++    running_ = false;
++    if (dev_ && proc_) {
++      AudioDeviceStop(dev_, proc_);
++      AudioDeviceDestroyIOProcID(dev_, proc_);
++    }
++    proc_ = nullptr;
++    WriteDump();
++    if (dev_) AudioHardwareDestroyAggregateDevice(dev_);
++    dev_ = 0;
++    if (tap_ && destroy) destroy(tap_);
++    tap_ = 0;
++  }
++
++  // The Music app's tap sometimes hands over a block whose tail is exact zeros (a gap of 0.2 to 10 ms,
++  // in bursts of dozens, with the AirPods): played as it is, that is a click and a distortion. A short run
++  // of exact zeros in the middle of music is covered: the last sound fades out in about a millisecond
++  // and, when the sound comes back, fades in from where the cover was. Real silence (more than 100 ms,
++  // or a signal that was already quiet) is left alone. GTAIV_MUSIC_CONCEAL=0 turns it off.
++  static bool ConcealWanted() {
++    static const bool on = [] {
++      const char* e = std::getenv("GTAIV_MUSIC_CONCEAL");
++      return !(e && *e == '0');
++    }();
++    return on;
++  }
++
++  void Conceal(float* l, float* r) {
++    constexpr float kDecay = 0.9794f;      // per frame: about 1 ms to 1/e at 48 kHz
++    constexpr int kFadeIn = 48;            // frames to come back from the cover
++    constexpr int kMaxRun = kRate / 10;    // a run longer than this is real silence
++    constexpr float kQuiet = 0.003f;       // below this the music was not playing: no cover
++    // Exact zeros, or so close (under 16-bit resolution) that they are the same: a tap under load
++    // (Game Mode) hands over such near-zero runs too.
++    constexpr float kZero = 1.5e-5f;
++    const bool zero = (std::fabs(*l) < kZero && std::fabs(*r) < kZero);
++    if (zero) {
++      if (!cover_active_ && std::fmax(std::fabs(cl_), std::fabs(cr_)) < kQuiet) return;  // silence stays silence
++      if (!cover_active_) {
++        cover_active_ = true;
++        cover_l_ = cl_;
++        cover_r_ = cr_;
++        run_ = 0;
++        concealed_.fetch_add(1, std::memory_order_relaxed);
++      }
++      if (++run_ > kMaxRun) {
++        cover_l_ = cover_r_ = 0;
++      } else {
++        cover_l_ *= kDecay;
++        cover_r_ *= kDecay;
++      }
++      *l = cover_l_;
++      *r = cover_r_;
++      fade_ = 0;
++      return;
++    }
++    if (cover_active_) {
++      if (fade_ == 0) fade_ = 1;
++      const float t = float(fade_) / float(kFadeIn);
++      cover_l_ *= kDecay;
++      cover_r_ *= kDecay;
++      const float ol = *l * t + cover_l_ * (1.0f - t);
++      const float orr = *r * t + cover_r_ * (1.0f - t);
++      cl_ = *l;
++      cr_ = *r;
++      *l = ol;
++      *r = orr;
++      if (++fade_ > kFadeIn) {
++        cover_active_ = false;
++        fade_ = 0;
++      }
++      return;
++    }
++    cl_ = *l;
++    cr_ = *r;
++  }
++
++  void Push(float l, float r) {
++    // What the tap really handed over goes to the dump; what the game hears is covered.
++    if (dumping_.load(std::memory_order_relaxed)) {
++      const size_t n = dump_n_.load(std::memory_order_relaxed);
++      if (n < kDumpFrames) {
++        dump_[n * 2] = l;
++        dump_[n * 2 + 1] = r;
++        dump_n_.store(n + 1, std::memory_order_release);
++      }
++    }
++    if (ConcealWanted()) Conceal(&l, &r);
++    pw_ += ((l * l + r * r) * 0.5f - pw_) * (1.0f / (3.0f * 48000.0f));
++    if (++pw_n_ >= 480) {
++      pw_n_ = 0;
++      level_pow_.store(pw_, std::memory_order_relaxed);
++    }
++    const uint64_t w = written_.load(std::memory_order_relaxed);
++    const size_t i = size_t(w % kRingFrames) * 2;
++    ring_[i] = l;
++    ring_[i + 1] = r;
++    written_.store(w + 1, std::memory_order_release);
++  }
++
++  // GTAIV_MUSIC_DUMP=1: what the tap hears is also kept (up to 3 minutes) and written to a WAV file in
++  // ~/Library/Logs when the capture stops, to hear whether a glitch is already in the capture.
++  static bool DumpWanted() {
++    static const bool on = [] {
++      const char* e = std::getenv("GTAIV_MUSIC_DUMP");
++      return e && *e == '1';
++    }();
++    return on;
++  }
++
++  void WriteDump() {
++    dumping_ = false;
++    const size_t n = dump_n_.exchange(0, std::memory_order_acq_rel);
++    if (n < size_t(kRate) * 5) return;  // a short one (a check) is not worth a file
++    const time_t t = time(nullptr);
++    struct tm tmv;
++    localtime_r(&t, &tmv);
++    char name[64];
++    std::strftime(name, sizeof name, "gtaiv-captura-%H%M%S.wav", &tmv);
++    const std::string path = std::string(NSHomeDirectory().UTF8String) + "/Library/Logs/" + name;
++    FILE* f = std::fopen(path.c_str(), "wb");
++    if (!f) return;
++    const uint32_t data_bytes = uint32_t(n * 4);  // 16-bit stereo
++    auto w32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, f); };
++    auto w16 = [&](uint16_t v) { std::fwrite(&v, 2, 1, f); };
++    std::fwrite("RIFF", 1, 4, f);
++    w32(36 + data_bytes);
++    std::fwrite("WAVEfmt ", 1, 8, f);
++    w32(16);
++    w16(1);  // PCM
++    w16(2);
++    w32(kRate);
++    w32(kRate * 4);
++    w16(4);
++    w16(16);
++    std::fwrite("data", 1, 4, f);
++    w32(data_bytes);
++    std::vector<int16_t> chunk(8192 * 2);
++    for (size_t i = 0; i < n; i += 8192) {
++      const size_t m = std::min<size_t>(8192, n - i);
++      for (size_t k = 0; k < m * 2; ++k) {
++        const float v = std::fmax(-1.0f, std::fmin(1.0f, dump_[i * 2 + k]));
++        chunk[k] = int16_t(std::lrintf(v * 32767.0f));
++      }
++      std::fwrite(chunk.data(), 4, m, f);
++    }
++    std::fclose(f);
++    MLOG("the capture was saved to %s (%.1f s)", path.c_str(), double(n) / double(kRate));
++  }
++
++  // The audio thread: stereo at the tap's rate to 48 kHz frames in the ring.
++  void OnAudio(const AudioBufferList* in) {
++    if (!in || !in->mNumberBuffers) return;
++    const float* a = static_cast<const float*>(in->mBuffers[0].mData);
++    {
++      float pk = 0;
++      for (UInt32 bi = 0; bi < in->mNumberBuffers; ++bi) {
++        const float* d = static_cast<const float*>(in->mBuffers[bi].mData);
++        const size_t n = in->mBuffers[bi].mDataByteSize / sizeof(float);
++        for (size_t i = 0; d && i < n; ++i) pk = std::fmax(pk, std::fabs(d[i]));
++      }
++      if (pk > raw_peak_.load()) raw_peak_.store(pk);
++    }
++    // A run of silent callbacks that ends in sound: a gap in the Music app's audio.
++    {
++      const size_t n0 = in->mBuffers[0].mDataByteSize / sizeof(float);
++      const float* d0 = static_cast<const float*>(in->mBuffers[0].mData);
++      bool silent = true;
++      for (size_t i = 0; d0 && i < n0; ++i)
++        if (std::fabs(d0[i]) > 1e-4f) {
++          silent = false;
++          break;
++        }
++      if (silent) {
++        silent_run_ += n0 / std::max<UInt32>(1, in_channels_);
++      } else {
++        const int ms = int(silent_run_ * 1000 / uint64_t(in_rate_ > 0 ? in_rate_ : 48000));
++        if (ms > longest_silence_ms_.load() && ms >= 60) longest_silence_ms_.store(ms);
++        silent_run_ = 0;
++      }
++    }
++    const float* b = in->mNumberBuffers > 1 ? static_cast<const float*>(in->mBuffers[1].mData) : nullptr;
++    if (!a) return;
++    size_t frames;
++    auto get = [&](size_t i, float* l, float* r) {
++      if (!interleaved_ && b) {
++        *l = a[i];
++        *r = b[i];
++      } else if (in_channels_ >= 2) {
++        *l = a[i * in_channels_];
++        *r = a[i * in_channels_ + 1];
++      } else {
++        *l = *r = a[i];
++      }
++    };
++    if (!interleaved_ && b)
++      frames = in->mBuffers[0].mDataByteSize / sizeof(float);
++    else
++      frames = in->mBuffers[0].mDataByteSize / (sizeof(float) * in_channels_);
++    if (std::fabs(in_rate_ - double(kRate)) < 1.0) {
++      for (size_t i = 0; i < frames; ++i) {
++        float l, r;
++        get(i, &l, &r);
++        Push(l, r);
++      }
++      return;
++    }
++    // Another rate: linear interpolation.
++    const double step = in_rate_ / double(kRate);
++    for (size_t i = 0; i < frames; ++i) {
++      float l, r;
++      get(i, &l, &r);
++      while (phase_ < 1.0) {
++        const float t = float(phase_);
++        Push(last_l_ + (l - last_l_) * t, last_r_ + (r - last_r_) * t);
++        phase_ += step;
++      }
++      phase_ -= 1.0;
++      last_l_ = l;
++      last_r_ = r;
++    }
++  }
++
++  std::mutex mu_;
++  std::atomic<bool> running_{false};
++  std::atomic<uint64_t> written_{0};
++  std::atomic<float> raw_peak_{0.0f};
++  std::atomic<float> level_pow_{0.0f};  // the music's mean power, over about 3 s (for the automatic gain)
++  float pw_ = 0.0f;
++  int pw_n_ = 0;
++  std::atomic<int> longest_silence_ms_{0};
++  std::atomic<int> concealed_{0};  // gaps covered since the last log line
++  float cl_ = 0, cr_ = 0;          // the last real frame (Conceal)
++  float cover_l_ = 0, cover_r_ = 0;
++  bool cover_active_ = false;
++  int run_ = 0, fade_ = 0;
++  uint64_t silent_run_ = 0;
++  std::vector<float> ring_ = std::vector<float>(kRingFrames * 2, 0.0f);
++  std::vector<float> dump_;  // GTAIV_MUSIC_DUMP: made when the first capture starts
++  std::atomic<size_t> dump_n_{0};
++  std::atomic<bool> dumping_{false};
++  AudioObjectID tap_ = 0, dev_ = 0;
++  AudioDeviceIOProcID proc_ = nullptr;
++  dispatch_queue_t queue_ = nullptr;
++  double in_rate_ = 48000, phase_ = 0;
++  uint32_t in_channels_ = 2;
++  bool interleaved_ = true;
++  float last_l_ = 0, last_r_ = 0;
++};
++
++Capture g_capture;
++
++// --- The game's radio voices ------------------------------------------------
++//
++// Guest addresses of GTAIV.exe 1.0.8.0 (the same exe the port recompiles).
++
++constexpr uint32_t kSlotArray = 0x010EE470;   // [ ] the stream slots
++constexpr uint32_t kSlotCount = 0x010EE47C;   // [ ] their number
++constexpr uint32_t kSlotSize = 0xA0;
++constexpr uint32_t kVoicePool = 0x010EE42C;   // [ ] the voice pool
++constexpr uint32_t kVoiceSize = 0x4F0;
++constexpr uint32_t kVoiceVtable = 0x00D702A0; // audVoiceSoft
++
++bool Committed(uint32_t va, uint32_t n) {
++  if (!recomp::g_proc || !recomp::g_proc->mem.base() || va < 0x10000) return false;
++  const uint64_t end = uint64_t(va) + (n ? n - 1 : 0);
++  if (end > 0xFFFFFFFFull) return false;
++  for (uint64_t p = va & ~0xFFFull; p <= end; p += 0x1000)
++    if (!recomp::g_proc->mem.IsCommitted(p)) return false;
++  return true;
++}
++
++uint32_t Rd(uint32_t va) { return Committed(va, 4) ? recomp::Rd32(va) : 0; }
++
++struct Voice {
++  uint32_t addr = 0, slot = 0, src = 0, ring = 0, len = 0;  // len in bytes
++  int channel = 0;
++  uint32_t wave = 0;
++  uint32_t last_cursor = 0;
++  int64_t abs = 0;    // the mixer's cursor, in samples, counted since first seen
++  int64_t shift = 0;  // timeline = abs + shift
++  int64_t next = 0;   // the next timeline sample to write
++  bool aligned = false;
++  int64_t w_start = 0;            // timeline of the last write
++  std::vector<int16_t> w_data;    // what was written
++};
++
++bool Valid(Voice& v) {
++  const uint32_t pool = Rd(kVoicePool);
++  if (!pool) return false;
++  const uint32_t flags = Rd(pool + 4);
++  const uint32_t base = Rd(pool);
++  if (!flags || !base || v.addr < base) return false;
++  const uint32_t index = (v.addr - base) / kVoiceSize;
++  if (index >= Rd(pool + 0x28)) return false;
++  if (!Committed(flags + index, 1) || (recomp::Rd8(flags + index) & 0x80)) return false;  // free
++  if (Rd(v.addr) != kVoiceVtable || Rd(v.addr + 0x10) != v.slot) return false;
++  if (Rd(v.addr + 0x130) != v.src) return false;
++  if (Rd(v.src + 0x08) != v.len || Rd(v.src + 0x1C) != v.ring) return false;
++  return true;
++}
++
++// Finds the voices of the user-track stream: the slots that name a
++// user track, and the free-flag-clear voices that play from them.
++bool FindVoices(std::vector<Voice>* out) {
++  out->clear();
++  const uint32_t slots = Rd(kSlotArray);
++  const uint32_t count = Rd(kSlotCount);
++  const uint32_t pool = Rd(kVoicePool);
++  if (!slots || !pool || count == 0 || count > 512) return false;
++  const uint32_t vbase = Rd(pool), flags = Rd(pool + 4), vcount = Rd(pool + 0x28);
++  if (!vbase || !flags || vcount == 0 || vcount > 1024) return false;
++  for (uint32_t i = 0; i < count; ++i) {
++    const uint32_t slot = slots + i * kSlotSize;
++    const uint32_t track = Rd(slot + 0x94);
++    if (!track) continue;
++    const uint32_t reader = Rd(track);
++    if (!reader || !Rd(reader + 4)) continue;  // a user track's reader and its sync reader
++    std::vector<Voice> found;
++    for (uint32_t k = 0; k < vcount; ++k) {
++      if (!Committed(flags + k, 1) || (recomp::Rd8(flags + k) & 0x80)) continue;
++      const uint32_t va = vbase + k * kVoiceSize;
++      if (Rd(va) != kVoiceVtable || Rd(va + 0x10) != slot) continue;
++      Voice v;
++      v.addr = va;
++      v.slot = slot;
++      v.src = Rd(va + 0x130);
++      v.ring = v.src ? Rd(v.src + 0x1C) : 0;
++      if (!v.src || !v.ring) continue;
++      v.len = Rd(v.src + 0x08);
++      if (Rd(v.src + 0x1C) != v.ring || v.len < 0x1000 || v.len > 0x100000 || (v.len & 3)) continue;
++      if (!Committed(v.ring, v.len)) continue;
++      v.wave = Rd(va + 0x14);
++      v.last_cursor = Rd(v.src + 0x0C);
++      found.push_back(v);
++    }
++    // Two waves per slot (left, right): the lower address is the left one.
++    std::vector<uint32_t> waves;
++    for (const Voice& v : found)
++      if (std::find(waves.begin(), waves.end(), v.wave) == waves.end()) waves.push_back(v.wave);
++    std::sort(waves.begin(), waves.end());
++    if (waves.size() == 2) {
++      for (Voice& v : found) v.channel = v.wave == waves[0] ? 0 : 1;
++      *out = found;
++      return true;
++    }
++  }
++  return false;
++}
++
++// What the game's stream slots and voices look like, for the log when the
++// radio's stream is not found.
++// Which of the game's streams have voices playing, logged when it changes: the
++// station's talk is one of them.
++
++// Finds a byte pattern ("B9 ? ? ? ? E9") in the game's code; the address of the first match, or 0.
++uint32_t FindPattern(const char* pat) {
++  std::vector<int> bytes;
++  for (const char* c = pat; *c;) {
++    if (*c == ' ') { ++c; continue; }
++    if (*c == '?') { bytes.push_back(-1); c += (c[1] == '?') ? 2 : 1; continue; }
++    bytes.push_back(int(std::strtol(std::string(c, 2).c_str(), nullptr, 16)));
++    c += 2;
++  }
++  for (uint32_t page = 0x00401000; page < 0x00D80000; page += 0x1000) {
++    if (!Committed(page, 0x1000 + 64)) continue;
++    for (uint32_t o = 0; o < 0x1000; ++o) {
++      const uint32_t a = page + o;
++      bool ok = true;
++      for (size_t i = 0; i < bytes.size(); ++i)
++        if (bytes[i] >= 0 && recomp::Rd8(a + uint32_t(i)) != uint8_t(bytes[i])) { ok = false; break; }
++      if (ok) return a;
++    }
++  }
++  return 0;
++}
++
++// The tuned station's own object (0x1928 bytes in plugin-sdk's audRadioStation): what changes while a DJ talks?
++void LogRadioState() {
++  const int idx = g_station.load();
++  if (idx < 0 || idx >= int(recomp::Rd8(0x0112DFD6))) return;
++  const uint32_t station = Rd(Rd(0x0112E068) + uint32_t(idx) * 4);
++  constexpr uint32_t kSize = 0x1928;
++  if (!station || !Committed(station, kSize)) return;
++  static std::vector<uint32_t> prev;
++  static uint32_t prev_station = 0;
++  static int lines = 0;
++  static std::map<uint32_t, int> per_off;
++  static long window = -1;
++  static auto t0r = std::chrono::steady_clock::now();
++  const long ms = (long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0r).count();
++  if (ms / 10000 != window) { window = ms / 10000; per_off.clear(); }
++  std::vector<uint32_t> cur(kSize / 4);
++  for (uint32_t o = 0; o < kSize; o += 4) cur[o / 4] = Rd(station + o);
++  if (prev.size() == cur.size() && prev_station == station && lines < 2500) {
++    std::string diff;
++    char b[48];
++    for (size_t i = 0; i < cur.size(); ++i)
++      if (cur[i] != prev[i] && ++per_off[uint32_t(i)] <= 6) {
++        std::snprintf(b, sizeof b, " +%zX:%X>%X", i * 4, prev[i], cur[i]);
++        diff += b;
++      }
++    if (!diff.empty()) {
++      ++lines;
++      MLOG("station %d at %ld ms:%s", idx, ms, diff.c_str());
++    }
++  }
++  prev = std::move(cur);
++  prev_station = station;
++}
++
++void LogStreams() {
++  LogRadioState();
++  const uint32_t slots = Rd(kSlotArray), count = Rd(kSlotCount), pool = Rd(kVoicePool);
++  if (!slots || !pool || count == 0 || count > 512) return;
++  const uint32_t vbase = Rd(pool), flags = Rd(pool + 4), vcount = Rd(pool + 0x28);
++  if (!vbase || !flags || vcount == 0 || vcount > 1024) return;
++  struct Info { int n = 0; uint32_t ring = 0, total = 0, cnt = 0; float rms = 0; };
++  std::map<uint32_t, Info> per_slot;
++  for (uint32_t k = 0; k < vcount; ++k) {
++    if (!Committed(flags + k, 1) || (recomp::Rd8(flags + k) & 0x80)) continue;
++    const uint32_t va = vbase + k * kVoiceSize;
++    if (Rd(va) != kVoiceVtable) continue;
++    const uint32_t slot = Rd(va + 0x10);
++    if (slot < slots || slot >= slots + count * kSlotSize) continue;
++    const bool has_track = Rd(slot + 0x94) != 0;
++    const uint32_t src = Rd(va + 0x130);
++    if (!src || Rd(src + 0x08) < 0x1000) continue;  // a streaming voice: it has a ring
++    Info& in = per_slot[(slot - slots) / kSlotSize + (has_track ? 0u : 1000u)];  // 1000+ = no track
++    in.n++;
++    in.ring = Rd(src + 0x08);
++    in.total = Rd(va + 0xA0);
++    in.cnt = Rd(src + 0x18);
++    {
++      // Volume-like fields of the voice (floats between 0 and 1.5) that moved: the game's own ducking, to copy.
++      static std::map<uint32_t, std::vector<uint32_t>> prev;
++      static int shown = 0;
++      static std::map<uint32_t, int> per_off;  // an offset that moves all the time is not the ducking: it is muted after a few lines
++      static auto t0v = std::chrono::steady_clock::now();
++      std::vector<uint32_t>& pv = prev[va];
++      std::vector<uint32_t> cur(kVoiceSize / 4);
++      for (uint32_t o = 0; o < kVoiceSize; o += 4) cur[o / 4] = Rd(va + o);
++      if (false && pv.size() == cur.size() && shown < 4000) {
++        for (uint32_t o = 0x20; o < 0x130; o += 4) {  // before the source pointer: the voice's own parameters
++          float a, b;
++          std::memcpy(&a, &pv[o / 4], 4);
++          std::memcpy(&b, &cur[o / 4], 4);
++          if (!(a >= 0.0f && a <= 1.5f && b >= 0.0f && b <= 1.5f)) continue;
++          if (std::fabs(a - b) < 0.1f) continue;
++          if (a != a || b != b) continue;
++          {
++            const long sec = (long)std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - t0v).count();
++            static long window = -1;
++            if (sec / 10 != window) { window = sec / 10; per_off.clear(); }  // counts per 10 s window
++          }
++          if (++per_off[o] > 12) continue;
++          ++shown;
++          const long ms = (long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0v).count();
++          MLOG("vol at %ld ms: slot %u voice %u +%X: %.2f -> %.2f", ms, (slot - slots) / kSlotSize, k, o, a, b);
++        }
++      }
++      pv = std::move(cur);
++    }
++    if (has_track) {
++      // The voice's own volume: a half float at +0x1A of the settings object ([voice+4]), and a flags byte at +0x18
++      // (bit 0x80 = muted), read by 00796310 each update. The radio ducks it under an announcer.
++      const uint32_t obj = Rd(va + 4);
++      static std::map<uint32_t, uint32_t> last;  // voice -> the dword at obj+0x18 last logged
++      if (obj && Committed(obj + 0x18, 4)) {
++        const uint32_t d = Rd(obj + 0x18);
++        const uint16_t h = uint16_t(d >> 16);
++        const float vol = std::ldexp(float((h & 0x3FF) | ((h & 0x1F << 10) ? 0x400 : 0)), int((h >> 10) & 0x1F) - 25 - ((h >> 10) & 0x1F ? 0 : -1));
++        auto it = last.find(va);
++        if (it == last.end() || (it->second & 0xFFFF) != (d & 0xFFFF) || std::abs(int((it->second >> 16)) - int(h)) > 12) {
++          MLOG("voice volume at %lld ms: voice %08x slot %u total %u flags %02x half %04x (%.3f)", (long long)NowMs(), va,
++               (slot - slots) / kSlotSize, Rd(va + 0xA0), unsigned(d & 0xFF), h, vol);
++          last[va] = d;
++        }
++      }
++    }
++    {
++      // The settings object the voice reads its volume from ([voice+4], a float at +0): floats that moved,
++      // to see the game's ducking while an announcer talks.
++      const uint32_t obj = Rd(va + 4);
++      static std::map<uint32_t, std::vector<uint32_t>> oprev;
++      static std::map<uint32_t, int> ocount;
++      static int oshown = 0;
++      static const int64_t ot0 = NowMs();
++      if (obj && Committed(obj, 0x100) && oshown < 4000 && Rd(src + 0x08) >= 0x20000) {  // the radio's big rings only
++        std::vector<uint32_t> cur(0x100 / 4);
++        for (uint32_t o = 0; o < 0x100; o += 4) cur[o / 4] = Rd(obj + o);
++        std::vector<uint32_t>& pv = oprev[obj];
++        const long ms = (long)NowMs();  // the wall clock, as the other lines
++        if (pv.empty()) {
++          MLOG("settings object %08x of voice %u (slot %u) at %ld ms: float0 %.3f", obj, k, (slot - slots) / kSlotSize, ms,
++               *reinterpret_cast<float*>(&cur[0]));
++        } else {
++          static long window = -1;
++          if (ms / 10000 != window) { window = ms / 10000; ocount.clear(); }
++          for (uint32_t o = 0; o < 0x100; o += 4) {
++            if (pv[o / 4] == cur[o / 4]) continue;
++            float a, b;
++            std::memcpy(&a, &pv[o / 4], 4);
++            std::memcpy(&b, &cur[o / 4], 4);
++            if (!(a == a && b == b && a >= 0.0f && a <= 2.0f && b >= 0.0f && b <= 2.0f) || std::fabs(a - b) < 0.02f) continue;
++            if (++ocount[obj * 256 + o] > 8) continue;
++            ++oshown;
++            MLOG("settings %08x at %ld ms (voice %u slot %u, ptr %08x, total %u): +%X %.3f -> %.3f", obj, ms, k, (slot - slots) / kSlotSize, va, Rd(va + 0xA0), o, a, b);
++          }
++        }
++        pv = std::move(cur);
++      }
++    }
++    {
++      // How loud is what this voice is about to play? (RMS of 2048 bytes from its read cursor)
++      const uint32_t len = Rd(src + 0x08), cur = Rd(src + 0x0C), ring = Rd(src + 0x1C);
++      if (ring && len >= 4096 && cur < len) {
++        const int16_t* r = reinterpret_cast<const int16_t*>(recomp::GPtr(ring));
++        double acc = 0;
++        const uint32_t n = 1024, half = len / 2, c = cur / 2;
++        for (uint32_t i = 0; i < n; ++i) {
++          const double v = r[(c + i) % half];
++          acc += v * v;
++        }
++        const float rms = float(std::sqrt(acc / n));
++        if (rms > in.rms) in.rms = rms;
++      }
++    }
++  }
++  {
++    // Once a second: the slots whose voices are playing something audible (to tell the DJ's from the music).
++    static auto last_ms = std::chrono::steady_clock::now();
++    static auto first_ms = last_ms;
++    const auto nowc = std::chrono::steady_clock::now();
++    if (nowc - last_ms >= std::chrono::milliseconds(1000)) {
++      last_ms = nowc;
++      std::string line;
++      char bb[64];
++      for (auto& kv : per_slot) {
++        if (kv.second.rms < 200) continue;
++        std::snprintf(bb, sizeof bb, " %s%u:%d(%.0f)", kv.first >= 1000 ? "n" : "s", kv.first % 1000, kv.second.n, kv.second.rms);
++        line += bb;
++      }
++      MLOG("loud at %ld s:%s", (long)std::chrono::duration_cast<std::chrono::seconds>(nowc - first_ms).count(),
++           line.empty() ? " none" : line.c_str());
++    }
++  }
++  // Only the set of streams matters (with its ring and total): a change is logged with a time.
++  static std::string last;
++  static int lines = 0;
++  static auto t0 = std::chrono::steady_clock::now();
++  std::string key, now;
++  char b[96];
++  for (auto& kv : per_slot) {
++    std::snprintf(b, sizeof b, " s%u:%d(total %X)", kv.first, kv.second.n, kv.second.total);
++    now += b;
++    key += " s" + std::to_string(kv.first) + "/" + std::to_string(kv.second.n) + "/" + std::to_string(kv.second.total);
++  }
++  if (key != last && lines < 1500) {
++    ++lines;
++    last = key;
++    const long ms = (long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
++    MLOG("streams at %ld ms:%s", ms, now.empty() ? " none" : now.c_str());
++  }
++}
++
++void DumpStructures() {
++  const uint32_t slots = Rd(kSlotArray), count = Rd(kSlotCount), pool = Rd(kVoicePool);
++  MLOG("dump: slots %08X count %u pool %08X", slots, count, pool);
++  if (!slots || !pool || count > 512) return;
++  for (uint32_t i = 0; i < count; ++i) {
++    const uint32_t sl = slots + i * kSlotSize;
++    const uint32_t tr = Rd(sl + 0x94);
++    MLOG("dump: slot %u: blk %08X %08X sizes %X %X track %08X reader %08X sync %08X", i, Rd(sl + 0x80), Rd(sl + 0x84),
++         Rd(sl + 0x0C), Rd(sl + 0x10), tr, tr ? Rd(tr) : 0, tr && Rd(tr) ? Rd(Rd(tr) + 4) : 0);
++  }
++  const uint32_t vbase = Rd(pool), flags = Rd(pool + 4), vcount = Rd(pool + 0x28);
++  MLOG("dump: voices base %08X flags %08X count %u", vbase, flags, vcount);
++  if (!vbase || !flags || vcount > 1024) return;
++  int shown = 0, used = 0;
++  for (uint32_t k = 0; k < vcount; ++k) {
++    if (!Committed(flags + k, 1) || (recomp::Rd8(flags + k) & 0x80)) continue;
++    used++;
++    const uint32_t va = vbase + k * kVoiceSize;
++    if (Rd(va) != kVoiceVtable) continue;
++    {
++      const uint32_t vs = Rd(va + 0x10);
++      const bool user = vs >= slots && vs < slots + count * kSlotSize && Rd(vs + 0x94) != 0 && Rd(vs + 0x94) != 0xCDCDCDCD;
++      if (!user && shown >= 4) continue;
++      if (user) MLOG("dump: USER-TRACK voice %u in slot %u", k, (vs - slots) / kSlotSize);
++    }
++    shown++;
++    const uint32_t src = Rd(va + 0x130);
++    MLOG("dump: voice %u: slot %08X wave %08X src %08X len %X ring %08X (src ring %08X)", k, Rd(va + 0x10),
++         Rd(va + 0x14), src, src ? Rd(src + 0x08) : 0, Rd(va + 0x138), src ? Rd(src + 0x1C) : 0);
++  }
++  MLOG("dump: %d voices in use, %d of the expected kind shown", used, shown);
++}
++
++// The mixer's cursor, advanced.
++bool Advance(Voice& v) {
++  const uint32_t cur = Rd(v.src + 0x0C);
++  if (cur >= v.len) return false;
++  const uint32_t delta = (cur + v.len - v.last_cursor) % v.len;
++  v.abs += delta / 2;
++  v.last_cursor = cur;
++  return true;
++}
++
++constexpr int64_t kLead = 9600;      // 200 ms: written this far ahead of the cursor
++constexpr int64_t kSafety = 1440;    // 30 ms: behind live capture
++constexpr int64_t kGuard = 1920;     // 40 ms: never nearer the cursor
++constexpr int64_t kRelock = 14400;   // 300 ms
++constexpr int64_t kMaxPass = 1920;   // 40 ms per voice per pass
++constexpr int64_t kDrift = 4800;     // 100 ms between voices
++constexpr int64_t kFade = 9600;      // 200 ms fade-in
++constexpr int64_t kRepair = 4800;    // 100 ms: written again each pass, from the guard on
++
++bool RepairWanted() {
++  static const bool on = [] {
++    const char* e = std::getenv("GTAIV_MUSIC_REPAIR");
++    return !(e && *e == '0');
++  }();
++  return on;
++}
++
++std::atomic<bool> g_moving{false};     // the game's stream is being read (not the pause menu)
++std::atomic<bool> g_eof{false};        // the placeholder's file reads end now
++std::atomic<int64_t> g_eof_ms{0};
++std::atomic<bool> g_hold{false};       // between songs: nothing is written, the Music app stays paused
++std::atomic<int64_t> g_seek_ms{-1};     // move the game's track to this place (a song that goes on where it was)
++std::atomic<bool> g_force_end{false};  // ask the injector to end the game's placeholder track
++
++class Injector {
++ public:
++  bool Active() const { return active_.load(); }
++
++  // One pass; whether the user-track stream's voices were there.
++  void Pass(float gain) {
++    if (voices_.empty()) {
++      const int64_t now = NowMs();
++      if (now - last_find_ms_ < 500) {
++        active_ = false;
++        return;
++      }
++      last_find_ms_ = now;
++      if (!FindVoices(&voices_)) {
++        active_ = false;
++        if (Verbose() && dumps_ < 3 && now - last_dump_ms_ > 4000) {
++          dumps_++;
++          last_dump_ms_ = now;
++          DumpStructures();
++        }
++        return;
++      }
++      if (!Rd(voices_[0].addr + 0xA0)) {  // the game has not filled the track in yet
++        voices_.clear();
++        active_ = false;
++        return;
++      }
++      locked_ = false;
++      ref_ = -1;
++      for (size_t i = 0; i < voices_.size(); ++i)
++        if (voices_[i].channel == 0 && ref_ < 0) ref_ = int(i);
++      g_eof = false;  // a new track
++      g_seek_ms = -1;
++      g_start_ms = int64_t(Rd(voices_[0].src + 0x18)) * 1000 / 48000;
++      g_found_len_ms = int64_t(Rd(voices_[0].addr + 0xA0)) * 1000 / 96000;
++      g_streams++;
++      found_ms_ = now;
++      g_found_ms = now;
++      MLOG("the track starts at the game's counter %u of %u", Rd(voices_[0].src + 0x18), Rd(voices_[0].addr + 0xA0) / 2);
++      MLOG("the radio's stream found: %zu voices (ring %u bytes), the game's length %u bytes (%.1f s)", voices_.size(),
++           voices_[0].len, Rd(voices_[0].addr + 0xA0), double(Rd(voices_[0].addr + 0xA0)) / 96000.0);
++      last_move_ms_ = now;
++      rate_ms_ = now;
++      rate_abs_ = 0;
++    }
++    for (Voice& v : voices_)
++      if (!Valid(v)) {
++        Lost();
++        return;
++      }
++    if (!voices_.empty()) {
++      last_cnt_ = Rd(voices_[0].src + 0x18);
++      const int64_t total = int64_t(Rd(voices_[0].addr + 0xA0)) / 2;
++      g_track_left_ms = total > 0 ? (total - int64_t(last_cnt_)) / 48 - MarginMs() : -1;
++    }
++    for (Voice& v : voices_)
++      if (!Advance(v)) {
++        Lost();
++        return;
++      }
++    if (const int64_t seek = g_seek_ms.exchange(-1); seek >= 2000) {
++      // A song that goes on where it was: the game's track is moved to the same place, so that it ends when the
++      // song does (and not a song's length from now: that left the song cut or another one put after it).
++      for (Voice& v : voices_) {
++        const uint32_t total = Rd(v.addr + 0xA0);
++        if (total > 0x10000 && uint64_t(seek) * 48 < total / 2 - 0x4800) recomp::Wr32(v.src + 0x18, uint32_t(seek * 48));
++      }
++      MLOG("the game's track moved to %lld ms", (long long)seek);
++    }
++    if (g_force_end.exchange(false)) {
++      // The placeholder's file now ends where it is read (src/paul.cpp): the
++      // game finds the end of its track and goes on to its talk.
++      g_eof = true;
++      g_eof_ms = NowMs();
++      // Its position is also moved to just before the track's length (the
++      // game seems to wait for both: no more samples, and the length played).
++      for (Voice& v : voices_) {
++        const uint32_t total = Rd(v.addr + 0xA0);
++        if (total > 0x10000) recomp::Wr32(v.src + 0x18, total / 2 - 0x4800);
++      }
++      MLOG("the placeholder's file now ends");
++      force_watch_until_ = NowMs() + 1;
++    }
++    if (force_watch_until_ > NowMs() && NowMs() - force_log_ >= 500) {
++      force_log_ = NowMs();
++      std::string t;
++      for (const Voice& v : voices_) {
++        char b[80];
++        std::snprintf(b, sizeof b, " [%08X: +18=%X +0C=%X total=%X]", v.src, Rd(v.src + 0x18), Rd(v.src + 0x0C), Rd(v.addr + 0xA0));
++        t += b;
++      }
++      MLOG("after the end was asked:%s", t.c_str());
++    }
++    Voice& ref = voices_[ref_];
++    const int64_t now = NowMs();
++    if (trace_ && now_trace_ok(now)) WatchTrack(ref);
++    if (ref.abs != last_ref_abs_) {
++      last_ref_abs_ = ref.abs;
++      last_move_ms_ = now;
++    }
++    active_ = true;
++    g_moving = now - last_move_ms_ <= 150;
++    if (now - last_move_ms_ > 150) return;  // the game is paused
++    if (!g_capture.Running() || g_hold.load()) return;
++    const int64_t w = int64_t(g_capture.Written());
++    if (w < int64_t(kRate)) return;  // a second of capture first
++    // Align the other voices to the reference.
++    for (Voice& v : voices_) {
++      if (!v.aligned || std::llabs((v.abs + v.shift) - ref.abs) > kDrift) {
++        v.shift = ref.abs - v.abs;
++        v.next = ref.abs + kGuard;
++        v.aligned = true;
++      }
++    }
++    if (!locked_) {
++      offset_ = w - ref.abs - (kLead + kSafety);
++      locked_ = true;
++      fade_from_ = ref.abs;
++      for (Voice& v : voices_) v.next = ref.abs + kGuard;
++      MLOG("writing the Music app's audio into the radio");
++    } else {
++      const int64_t lag = w - (ref.abs + kLead + offset_);
++      if (lag < 0 || lag > kSafety + kRelock) {
++        offset_ = w - ref.abs - (kLead + kSafety);
++        relocks_++;
++        for (Voice& v : voices_) v.next = ref.abs + kGuard;
++      }
++    }
++    for (Voice& v : voices_) Write(v, w, gain);
++    if (Verbose() && now - last_log_ms_ > 5000) {
++      // The rate the mixer really reads at, to check the 48 kHz assumption.
++      const double secs = double(now - rate_ms_) / 1000.0;
++      const double rate = secs > 0 ? double(ref.abs - rate_abs_) / secs : 0;
++      rate_ms_ = now;
++      rate_abs_ = ref.abs;
++      MLOG("mixer rate %.0f Hz, lag %lld, relocks %d, late %d; capture peak %.3f, longest silence in it %d ms, gaps covered %d, written peak %d/32767, overwritten by the game %lld of %lld",
++           rate, (long long)(w - (ref.abs + kLead + offset_)), relocks_, late_, g_capture.TakeRawPeak(), g_capture.TakeLongestSilenceMs(), g_capture.TakeConcealed(), stat_peak_,
++           (long long)stat_clobbered_, (long long)stat_checked_);
++      stat_peak_ = 0;
++      stat_clobbered_ = stat_checked_ = 0;
++      last_log_ms_ = now;
++      if (!trace_) WatchTrack(ref);
++    }
++  }
++
++  // For finding where in its track the game is, and whether it turns the
++  // track down while it talks: the words of the track, its reader and the
++  // voice that change, logged every five seconds.
++  void WatchTrack(const Voice& v) {
++    static const bool trace = [] {
++      return [[NSUserDefaults standardUserDefaults] integerForKey:@"MusicTrace"] != 0;
++    }();
++    if (watched_ > (trace ? 4000 : 120)) return;
++    const uint32_t track = Rd(v.slot + 0x94);
++    const uint32_t reader = track ? Rd(track) : 0;
++    struct Area { const char* name; uint32_t base; uint32_t words; } areas[] = {
++        {"track", track, trace ? 64u : 12u}, {"reader", reader, trace ? 64u : 40u}, {"voice", v.addr, trace ? 316u : 80u},
++        {"source", v.src, trace ? 48u : 16u}, {"slot", v.slot, trace ? 40u : 0u}};
++    for (const Area& a : areas) {
++      if (!a.base || !Committed(a.base, a.words * 4)) continue;
++      std::string line;
++      for (uint32_t i = 0; i < a.words; ++i) {
++        const uint32_t w = Rd(a.base + i * 4);
++        uint32_t& old = watch_[std::string(a.name)][i];
++        if (w != old) {
++          char b[40];
++          std::snprintf(b, sizeof b, " +%X:%X", i * 4, w);
++          line += b;
++          old = w;
++        }
++      }
++      if (!line.empty()) {
++        watched_++;
++        MLOG("watch %s %08X changed:%s", a.name, a.base, line.c_str());
++      }
++    }
++  }
++
++  void Reset() {
++    g_moving = false;
++    watch_.clear();
++    voices_.clear();
++    active_ = false;
++    locked_ = false;
++  }
++
++ private:
++  int64_t found_ms_ = 0;
++  uint32_t last_cnt_ = 0;
++  void Lost() {
++    if (g_eof.load()) MLOG("the radio's stream ended %lld ms after the end was asked", (long long)(NowMs() - g_eof_ms.load()));
++    else MLOG("the radio's stream ended after %lld ms, the game's counter at %u", (long long)(NowMs() - found_ms_), last_cnt_);
++    Reset();
++  }
++
++  static float Soft(float x) {
++    const float a = std::fabs(x);
++    if (a <= 0.85f) return x;
++    const float s = x < 0 ? -1.0f : 1.0f;
++    return s * (0.85f + 0.15f * std::tanh((a - 0.85f) / 0.15f));
++  }
++
++  void Write(Voice& v, int64_t w, float gain) {
++    const int64_t t_now = v.abs + v.shift;
++    if (v.next < t_now + kGuard) {
++      v.next = t_now + kGuard;
++      late_++;
++    }
++    const int64_t avail = w - 64 - offset_;
++    int64_t end = t_now + kLead;
++    if (avail < end) end = avail;
++    if (v.next + kMaxPass < end) end = v.next + kMaxPass;
++    // The game refills its ring ahead of its cursor (with the silence of the placeholder file), and that can
++    // take back music written a pass before. What is already written just ahead of the cursor is written
++    // again each pass, so that it is right when the cursor gets there (GTAIV_MUSIC_REPAIR=0 turns it off).
++    const bool repair = RepairWanted() && v.next > t_now + kGuard;
++    if (end <= v.next && !repair) return;
++    const uint32_t cursor = Rd(v.src + 0x0C);
++    if (cursor >= v.len) return;
++    const int64_t ring_samples = v.len / 2;
++    int16_t* ring = reinterpret_cast<int16_t*>(recomp::GPtr(v.ring));
++    // Is what was written last time still there (the game may refill the ring)?
++    if (Verbose() && !v.w_data.empty()) {
++      for (size_t i = 0; i < v.w_data.size(); ++i) {
++        const int64_t t = v.w_start + int64_t(i);
++        if (t < t_now + kGuard) continue;
++        const int64_t idx = ((int64_t(cursor) / 2 + (t - t_now)) % ring_samples + ring_samples) % ring_samples;
++        stat_checked_++;
++        if (ring[idx] != v.w_data[i]) stat_clobbered_++;
++      }
++    }
++    // The sample of time t, as it goes into the ring.
++    auto put = [&](int64_t t) -> int16_t {
++      float l, r;
++      g_capture.Frame(t + offset_, &l, &r);
++      float s = (v.channel ? r : l) * gain;
++      const int64_t since = t - fade_from_;
++      if (since < kFade) s *= float(since < 0 ? 0 : since) / float(kFade);
++      s = Soft(s);
++      const int64_t idx = ((int64_t(cursor) / 2 + (t - t_now)) % ring_samples + ring_samples) % ring_samples;
++      const int16_t q = int16_t(std::lrintf(s * 32767.0f));
++      ring[idx] = q;
++      return q;
++    };
++    if (repair) {
++      const int64_t to = std::min<int64_t>(v.next, t_now + kGuard + kRepair);
++      for (int64_t t = t_now + kGuard; t < to; ++t) put(t);
++    }
++    if (end > v.next) {
++      v.w_data.clear();
++      v.w_start = v.next;
++      for (int64_t t = v.next; t < end; ++t) {
++        const int16_t q = put(t);
++        if (Verbose()) {
++          v.w_data.push_back(q);
++          const int pk = std::abs(int(q));
++          if (pk > stat_peak_) stat_peak_ = pk;
++        }
++      }
++      v.next = end;
++    }
++  }
++
++  std::vector<Voice> voices_;
++  std::map<std::string, std::map<uint32_t, uint32_t>> watch_;
++  int watched_ = 0;
++  const bool trace_ = [[NSUserDefaults standardUserDefaults] integerForKey:@"MusicTrace"] != 0;
++  int64_t trace_ms_ = 0;
++  bool now_trace_ok(int64_t now) { if (now - trace_ms_ < 500) return false; trace_ms_ = now; return true; }
++  int64_t force_watch_until_ = 0, force_log_ = 0;
++  std::atomic<bool> active_{false};
++  bool locked_ = false;
++  int ref_ = -1;
++  int64_t offset_ = 0, fade_from_ = 0, last_ref_abs_ = -1;
++  int64_t last_dump_ms_ = 0, last_find_ms_ = 0, last_move_ms_ = 0, last_log_ms_ = 0, rate_ms_ = 0, rate_abs_ = 0;
++  int stat_peak_ = 0;
++  int64_t stat_clobbered_ = 0, stat_checked_ = 0;
++  int dumps_ = 0, relocks_ = 0, late_ = 0;
++};
++
++Injector g_injector;
++
++// --- Workers ----------------------------------------------------------------
++
++std::atomic<bool> g_want_music{false};  // what the control thread should make true
++std::atomic<bool> g_we_started{false};
++std::atomic<bool> g_denied{false};
++
++// --- Dolby Atmos in the Music app -----------------------------------------
++//
++// The tap takes a stereo mixdown of what the Music app plays. With an Atmos song that mixdown
++// comes out thin and quiet, so while the game runs the Music app's Dolby Atmos setting is Off,
++// and what the user had goes back when the game ends. The setting is the key
++// preferredDolbyAtmosPlaySetting of com.apple.Music: 30 is Off; with Automatic the key does not
++// exist at all. What was there is kept in the port's own preferences, so that a run that ended
++// badly is put right by the next one. On by default; GTAIV_MUSIC_ATMOS_OFF=0 leaves the setting alone.
++
++constexpr int kAtmosOff = 30;
++constexpr int kAtmosAbsent = -1;  // the key is not there (Automatic)
++
++CFStringRef AtmosDomain() { return CFSTR("com.apple.Music"); }
++CFStringRef AtmosKey() { return CFSTR("preferredDolbyAtmosPlaySetting"); }
++
++int AtmosCurrent() {
++  int v = kAtmosAbsent;
++  CFPropertyListRef p = CFPreferencesCopyAppValue(AtmosKey(), AtmosDomain());
++  if (p) {
++    if (CFGetTypeID(p) == CFNumberGetTypeID()) CFNumberGetValue(static_cast<CFNumberRef>(p), kCFNumberIntType, &v);
++    CFRelease(p);
++  }
++  return v;
++}
++
++void AtmosSet(int v) {
++  if (v == kAtmosAbsent) {
++    CFPreferencesSetAppValue(AtmosKey(), nullptr, AtmosDomain());
++  } else {
++    CFNumberRef n = CFNumberCreate(nullptr, kCFNumberIntType, &v);
++    CFPreferencesSetAppValue(AtmosKey(), n, AtmosDomain());
++    CFRelease(n);
++  }
++  CFPreferencesAppSynchronize(AtmosDomain());
++}
++
++void AtmosRestore() {
++  NSUserDefaults* me = [NSUserDefaults standardUserDefaults];
++  if (![me boolForKey:@"MusicAtmosPending"]) return;
++  const int saved = int([me integerForKey:@"MusicAtmosSaved"]);
++  AtmosSet(saved);
++  [me setBool:NO forKey:@"MusicAtmosPending"];
++  [me synchronize];
++  MLOG("the Music app's Dolby Atmos setting is back as it was (%s)", saved == kAtmosAbsent ? "Automatic" : "as the user had it");
++}
++
++// Whether the Music app is running. libproc, not AppKit: this is asked before the game has its
++// window, and AppKit objects made then by another thread stop the game's event loop.
++bool MusicRunning() {
++  const int bytes = proc_listpids(PROC_ALL_PIDS, 0, nullptr, 0);
++  if (bytes <= 0) return false;
++  std::vector<pid_t> pids(size_t(bytes) / sizeof(pid_t) + 32);
++  const int got = proc_listpids(PROC_ALL_PIDS, 0, pids.data(), int(pids.size() * sizeof(pid_t)));
++  if (got <= 0) return false;
++  char path[PROC_PIDPATHINFO_MAXSIZE];
++  for (size_t i = 0; i < size_t(got) / sizeof(pid_t); ++i) {
++    if (pids[i] == 0) continue;
++    if (proc_pidpath(pids[i], path, sizeof(path)) > 0 && std::strstr(path, "/Music.app/Contents/MacOS/Music")) return true;
++  }
++  return false;
++}
++
++// Asks the Music app to quit and waits (up to max_ms) until it is gone. Only if it runs: a script
++// sent to an app that is not running would open it.
++bool QuitMusic(int max_ms) {
++  if (!MusicRunning()) return true;
++  bool denied = false;
++  RunScript("tell application \"Music\" to quit", &denied);
++  for (int waited = 0; waited < max_ms; waited += 200) {
++    if (!MusicRunning()) return true;
++    std::this_thread::sleep_for(std::chrono::milliseconds(200));
++  }
++  return !MusicRunning();
++}
++
++// When the game starts, before the Music app is opened for the playlist (OnStartup): if Dolby Atmos
++// is not Off there, it is made Off. An open Music app keeps the old value in memory and plays the
++// song it has with it, so it is closed for the change and opened again right after (LaunchMusic,
++// next in OnStartup). If it was closed, it is only opened, with the setting already changed.
++void AtmosOffAtStartup() {
++  const char* e = std::getenv("GTAIV_MUSIC_ATMOS_OFF");
++  if (e && *e == '0') return;
++  if (!CaptureWanted()) return;  // the Music app plays on the speakers: its own Atmos is right for them
++  AtmosRestore();  // an earlier run that ended badly left it Off: put back what that run saved first
++  const int now = AtmosCurrent();
++  if (now == kAtmosOff) {
++    MLOG("Dolby Atmos is already Off in the Music app: nothing to change");
++    return;
++  }
++  const bool was_open = MusicRunning();
++  NSUserDefaults* me = [NSUserDefaults standardUserDefaults];
++  [me setInteger:now forKey:@"MusicAtmosSaved"];
++  [me setBool:was_open forKey:@"MusicAtmosWasOpen"];
++  [me setBool:YES forKey:@"MusicAtmosPending"];
++  [me synchronize];
++  if (was_open && !QuitMusic(8000)) MLOG("the Music app did not close: its Dolby Atmos change may count only from the next song");
++  AtmosSet(kAtmosOff);
++  MLOG("Dolby Atmos is Off in the Music app while the game runs%s", was_open ? " (the Music app was closed and is opened again)" : "");
++}
++
++// When the game ends (OnExit): the Music app is closed if it is open (it would keep Off in memory),
++// the setting goes back as it was, and the Music app is opened again only if it was open before the game.
++void AtmosBackAtExit() {
++  NSUserDefaults* me = [NSUserDefaults standardUserDefaults];
++  if (![me boolForKey:@"MusicAtmosPending"]) return;
++  const bool was_open = [me boolForKey:@"MusicAtmosWasOpen"];
++  if (!QuitMusic(8000)) MLOG("the Music app did not close: it may show the old Dolby Atmos setting until it is opened again");
++  AtmosRestore();
++  if (was_open) {
++    bool denied = false;
++    LaunchMusic(&denied);
++    MLOG("the Music app is open again, as it was before the game");
++  }
++}
++
++std::atomic<bool> g_on_exit{false};  // OnExit is putting Dolby Atmos right: AtExit leaves it to it
++
++void AtExit() {
++  g_stop = true;
++  // Pause first, then let go of the tap: the Music app is not heard in between.
++  if (g_we_started.load()) PauseMusic(nullptr);
++  g_capture.Stop();
++  if (!g_on_exit.load()) AtmosRestore();  // a way out that did not go through OnExit
++}
++
++// Whether the radio is playing: the game counts listening time while the
++// player is in the vehicle; outside it the radio goes on from the vehicle (with
++// its distance and its Doppler), and the stream's voices are still read. In
++// the pause menu they are not.
++bool RadioLive(int64_t last_tick, int64_t now) {
++  if (!last_tick) return false;
++  if (now - last_tick < kSilenceMs) return true;
++  return g_injector.Active() && g_moving.load() && now - last_tick < 600000;
++}
++
++// Writes the voices' rings while the radio plays and the capture runs.
++// The tuned station's state byte (station object +0xBC8, low byte): 3 while an announcer's stream plays
++// over the station (seen on stock stations while their music is ducked).
++// The game kills the radio's voice at a moment of its own (a burst of calls to 007962B0): the music
++// would stop dead. The first call starts a fade-out and the kill waits for it (the game's per-frame
++// update of the voice asks again until it is let through).
++// GTAIV_MUSIC_FADE_MS: how long the fade-out lasts (default 0: the game's kill goes through at once).
++int64_t FadeMsSetting() {
++  static const int64_t ms = [] {
++    const char* e = std::getenv("GTAIV_MUSIC_FADE_MS");
++    const long v = e ? std::atol(e) : 0;
++    return int64_t(v < 0 ? 0 : (v > 5000 ? 5000 : v));
++  }();
++  return ms;
++}
++std::atomic<int64_t> g_fade_start_ms{0};
++std::mutex g_kill_mu;
++std::map<uint32_t, int64_t> g_kill_deadline;   // voice -> when its kill may go through
++
++int AnnouncerState(int station_index) {
++  if (station_index < 0 || station_index >= int(recomp::Rd8(0x0112DFD6))) return -1;
++  const uint32_t station = Rd(Rd(0x0112E068) + uint32_t(station_index) * 4);
++  if (!station || !Committed(station + 0xBC8, 4)) return -1;
++  return int(Rd(station + 0xBC8) & 0xFF);
++}
++
++void InjectLoop() {
++  const float gain = Gain();
++  const bool auto_gain = AutoGainOn();
++  const float target_db = AutoGainTargetDb();
++  float agc_db = 3.0f;
++  int64_t agc_log = 0;
++  float duck = 1.0f;  // follows the announcer: the music goes down while one talks
++  int last_state = -2;
++  for (;;) {
++    std::this_thread::sleep_for(std::chrono::milliseconds(10));
++    if (g_stop) return;
++    static int64_t last_streams = 0;
++    if (NowMs() - last_streams > 250) {
++      last_streams = NowMs();
++      if (Verbose()) LogStreams();
++    }
++    const int64_t last = g_last_tick_ms.load();
++    const bool active = RadioLive(last, NowMs());
++    const bool on_target = g_station.load() == TargetStation() && TargetStation() >= 0;
++    if (!(active && on_target) || !g_capture.Running()) {
++      g_fade_start_ms.store(0);
++      if (g_injector.Active()) g_injector.Reset();
++      std::this_thread::sleep_for(std::chrono::milliseconds(40));
++      continue;
++    }
++    const int state = AnnouncerState(g_station.load());
++    if (state != last_state) {
++      MLOG("the station's state byte: %d (was %d)", state, last_state);
++      last_state = state;
++    }
++    // Both of the station's track players playing at once = a talk (announcer, news) over the song: the stock
++    // stations duck then. The other player's track type is logged to learn which kind it is.
++    static bool both_prev = false;
++    bool both = false;
++    {
++      const int st_i = g_station.load();
++      if (st_i >= 0 && st_i < int(recomp::Rd8(0x0112DFD6))) {
++        const uint32_t sb = Rd(Rd(0x0112E068) + uint32_t(st_i) * 4);
++        if (sb && Committed(sb, 0x1928)) {
++          both = recomp::Rd8(sb + 0xBC8) == 3 && recomp::Rd8(sb + 0xBD0 + 0xBC8) == 3;
++          if (both != both_prev) {
++            MLOG("both players playing: %d (types %02x %02x, current %d)", both ? 1 : 0, recomp::Rd8(sb + 0xBC0),
++                 recomp::Rd8(sb + 0xBD0 + 0xBC0), recomp::Rd8(sb + 0x1917));
++            both_prev = both;
++          }
++        }
++      }
++    }
++    const float want = both ? 0.35f : 1.0f;
++    duck += (want - duck) * (want < duck ? 0.08f : 0.02f);  // down in ~0.3 s, up in ~1 s
++    float fade = 1.0f;
++    if (const int64_t fs = g_fade_start_ms.load(); fs > 0)
++      fade = std::max(0.0f, 1.0f - float(NowMs() - fs) / float(std::max<int64_t>(1, FadeMsSetting())));
++    float agc = 1.0f;
++    if (auto_gain) {
++      const float level_db = 10.0f * std::log10(g_capture.LevelPower() + 1e-12f);
++      if (level_db > -45.0f) {  // music is there: the gain moves, slowly (3 dB a second at most)
++        const float want_db = std::fmax(-6.0f, std::fmin(12.0f, target_db - level_db));
++        agc_db += std::fmax(-0.03f, std::fmin(0.03f, want_db - agc_db));
++        if (Verbose() && NowMs() - agc_log > 10000) {
++          agc_log = NowMs();
++          MLOG("automatic gain: the music is at %.1f dB, the gain is %+.1f dB (target %.0f dB)", level_db, agc_db, target_db);
++        }
++      }
++      agc = std::pow(10.0f, agc_db / 20.0f);
++    }
++    g_injector.Pass((auto_gain ? 1.0f : gain) * agc * duck * fade);
++  }
++}
++
++// The silent MP3 of each song of the playlist, in the game's User Music folder:
++// as long as the song plus a margin (the Music app's first notes come a moment
++// after the game's track starts), 48 kHz stereo. The game lists them in
++// Settings > Audio > Complete Scan; it needs at least five.
++
++std::string SilentMp3(int64_t song_ms, const std::string& title_utf8) {
++  // The title in UTF-16 with a byte order mark (ID3v2.3 text encoding 1).
++  std::string title16("\xFF\xFE", 2);
++  @autoreleasepool {
++    NSData* u = [[NSString stringWithUTF8String:title_utf8.c_str()] dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
++    if (u) title16.append((const char*)u.bytes, u.length);
++  }
++  title16.append("\0\0", 2);
++  // MPEG-1 layer 3, 48 kHz, 32 kbit/s, stereo: 96-byte frames of 24 ms, all zero audio.
++  const int64_t frames = (song_ms + MarginMs() + 23) / 24;
++  std::string tag;  // ID3v2.3, the title
++  const std::string text = std::string("\1", 1) + title16;
++  const uint32_t fsize = uint32_t(text.size());
++  tag += "TIT2";
++  tag += char(fsize >> 24); tag += char(fsize >> 16); tag += char(fsize >> 8); tag += char(fsize);
++  tag += std::string("\0\0", 2);
++  tag += text;
++  std::string out = "ID3";
++  out += std::string("\3\0\0", 3);
++  const uint32_t ts = uint32_t(tag.size());
++  out += char((ts >> 21) & 0x7F); out += char((ts >> 14) & 0x7F); out += char((ts >> 7) & 0x7F); out += char(ts & 0x7F);
++  out += tag;
++  std::string frame("\xFF\xFB\x14\x04", 4);  // channel mode 00: stereo
++  frame.append(92, '\0');
++  out.reserve(out.size() + size_t(frames) * 96);
++  for (int64_t i = 0; i < frames; ++i) out += frame;
++  return out;
++}
++
++bool MakePlaceholders() {
++  const std::string name = Escaped(PlaylistName());
++  const std::string r = RunScriptText(
++      "tell application \"Music\"\n"
++      "  set p to playlist \"" + name + "\"\n"
++      "  set ids to database ID of every track of p\n"
++      "  set ds to duration of every track of p\n"
++      "  set ns to name of every track of p\n"
++      "  set out to \"\"\n"
++      "  repeat with i from 1 to count of ids\n"
++      "    set out to out & (item i of ids) & \"|\" & (((item i of ds) * 1000) as integer) & \"|\" & (item i of ns) & linefeed\n"
++      "  end repeat\n"
++      "  return out\n"
++      "end tell");
++  std::vector<std::pair<long long, long long>> songs;
++  std::map<long long, std::string> titles;  // what the game shows for a song
++  for (size_t at = 0; at < r.size();) {
++    size_t end = r.find('\n', at);
++    if (end == std::string::npos) break;
++    long long id = 0, ms = 0;
++    int used = 0;
++    if (std::sscanf(r.c_str() + at, "%lld|%lld|%n", &id, &ms, &used) >= 2 && used > 0 && id > 0 && ms > 1000) {
++      songs.push_back({id, ms});
++      titles[id] = r.substr(at + used, end - at - used);
++    }
++    at = end + 1;
++  }
++  if (songs.empty()) {
++    MLOG("the playlist \"%s\" has no songs (or the Music app did not say): no placeholder tracks made", PlaylistName().c_str());
++    return false;
++  }
++  if (songs.size() > 1000) songs.resize(1000);
++  // The blocks of songs the files stand for: one song each, or (songs per talk above 1, or never) the playlist
++  // mixed in an order that depends only on the playlist and the setting (so that the files, and the game's
++  // scan of them, stay the same from one start to the next), cut into runs of 1 to N songs.
++  const int per = SongsPerTalk();
++  std::vector<Block> blocks;
++  if (per == 1) {
++    for (auto& s : songs) blocks.push_back({s.first, {s}, s.second});
++  } else {
++    std::vector<std::pair<long long, long long>> order = songs;
++    uint64_t seed = 1469598103934665603ULL ^ uint64_t(per);
++    for (auto& s : songs) seed = (seed ^ uint64_t(s.first)) * 1099511628211ULL;
++    std::mt19937_64 mix(seed);
++    std::shuffle(order.begin(), order.end(), mix);
++    for (size_t i = 0; i < order.size();) {
++      Block b;
++      const size_t want = 1 + size_t(mix() % uint64_t(per));
++      while (i < order.size() && b.songs.size() < want) {
++        b.songs.push_back(order[i]);
++        b.total += order[i].second;
++        ++i;
++      }
++      b.id = b.songs[0].first;
++      blocks.push_back(b);
++    }
++  }
++  const size_t distinct = blocks.size();
++  {
++    std::lock_guard<std::mutex> l(g_songs_mu);
++    g_songs = songs;
++    g_blocks = blocks;
++  }
++  MLOG("%zu song(s) in %zu block(s) (songs per talk: %s%d)", songs.size(), distinct, per == 1 ? "" : "up to ", per);
++  // The game needs five tracks: a short playlist is listed again (a second file for the same block).
++  std::vector<std::pair<long long, long long>> songs_all;  // block id, block length: one per file
++  for (auto& b : blocks) songs_all.push_back({b.id, b.total});
++  for (size_t i = 0; songs_all.size() < 5; ++i) songs_all.push_back(songs_all[i % distinct]);
++  songs = songs_all;
++  @autoreleasepool {
++    NSString* dir = [NSHomeDirectory() stringByAppendingPathComponent:
++        @"Library/Application Support/gtaiv/drive_c/Documents and Settings/Player/My Documents/Rockstar Games/GTA IV/User Music"];
++    NSFileManager* fm = [NSFileManager defaultManager];
++    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
++    std::map<std::string, std::string> want;  // file name to its bytes' recipe (id, ms)
++    std::map<std::string, std::pair<long long, long long>> files;
++    std::map<long long, int> seen;
++    for (auto& s : songs) {
++      const int copy = seen[s.first]++;
++      std::string f = "Apple Music " + std::to_string(s.first) + (copy ? " (" + std::to_string(copy + 1) + ")" : "") + ".mp3";
++      files[f] = s;
++    }
++    int changed = 0;
++    for (NSString* f in [fm contentsOfDirectoryAtPath:dir error:nil]) {
++      if ([f hasPrefix:@"Apple Music "] && [f hasSuffix:@".mp3"] && !files.count(f.UTF8String)) {
++        [fm removeItemAtPath:[dir stringByAppendingPathComponent:f] error:nil];
++        ++changed;
++      }
++    }
++    for (auto& kv : files) {
++      NSString* path = [dir stringByAppendingPathComponent:[NSString stringWithUTF8String:kv.first.c_str()]];
++      const std::string bytes = SilentMp3(kv.second.second, titles.count(kv.second.first) && !titles[kv.second.first].empty()
++                                                              ? titles[kv.second.first]
++                                                              : "Apple Music " + std::to_string(kv.second.first));
++      NSDictionary* at = [fm attributesOfItemAtPath:path error:nil];
++      NSData* data = [NSData dataWithBytes:bytes.data() length:bytes.size()];
++      if (at && [at[NSFileSize] unsignedLongLongValue] == bytes.size() &&
++          [data isEqualToData:[NSData dataWithContentsOfFile:path]]) continue;
++      [data writeToFile:path atomically:YES];
++      ++changed;
++    }
++    MLOG("placeholder tracks: %zu song(s) of the playlist, %d file(s) changed%s", distinct, changed,
++         changed ? " (Settings > Audio > Complete Scan in the game, once)" : "");
++  }
++  return true;
++}
++
++// Between songs: each placeholder track is as long as its song (plus a margin
++// for the moment the song starts), so the game ends it and goes on to its talk.
++// The Music app is paused just before its song ends so that it does not go on
++// to a song of its own choosing.
++// The Music app stopped by itself: a song of the playlist goes on.
++__attribute__((noinline)) bool RecoverStopped(uint32_t r) {
++  long long other = 0;
++  {
++    std::lock_guard<std::mutex> l(g_songs_mu);
++    if (!g_songs.empty()) other = g_songs[r % g_songs.size()].first;
++  }
++  bool d = false;
++  MLOG("the Music app has stopped: song %lld goes on instead", other);
++  if (!other || !PlaySong(other, 0, &d)) return false;
++  g_play_id = other;
++  return true;
++}
++
++void SongLoop() {
++  std::mt19937 rng(std::random_device{}());
++  bool was_active = false;
++  int seen_streams = 0;
++  int64_t cur_id = -1;
++  int64_t stopped_since = 0;
++  std::vector<int64_t> played;  // the songs heard, in order, for the skip back
++  int64_t seen_id = 0, seen_pos = 0;  // the song of the game's track as last seen, and where it was
++  for (;;) {
++    std::this_thread::sleep_for(std::chrono::milliseconds(200));  // asking the Music app is not free
++    if (g_stop || g_denied) return;
++    const bool active = g_injector.Active();
++    const int streams = g_streams.load();
++    if ((active && !was_active) || streams != seen_streams) {  // a new track: after the talk, or at the start
++      cur_id = -1;
++      seen_id = 0;
++      g_hold = false;
++      g_song_end_ms = 0;
++    }
++    seen_streams = streams;
++    was_active = active;
++    if (!active || g_hold.load()) continue;
++    int64_t pos = 0, dur = 0, id = 0;
++    const int64_t t0 = NowMs();
++    if (!PollSong(&pos, &dur, &id)) {
++      // The Music app is not playing though it should be (a skip, or its own end of queue, left it stopped):
++      // after a few seconds a song of the playlist goes on, not silence.
++      if (g_moving.load()) {
++        if (!stopped_since) stopped_since = NowMs();
++        else if (NowMs() - stopped_since > 3000) {
++          stopped_since = 0;
++          if (RecoverStopped(rng())) {
++            cur_id = -1;
++            seen_id = 0;
++          }
++        }
++      }
++      continue;
++    }
++    stopped_since = 0;
++    const int64_t t1 = NowMs();
++    if (id != cur_id) {
++      cur_id = id;
++      if (played.empty() || played.back() != id) {
++        played.push_back(id);
++        if (played.size() > 50) played.erase(played.begin());
++      }
++      MLOG("song %lld (%lld s) at %lld s", (long long)id, (long long)(dur / 1000), (long long)(pos / 1000));
++    }
++    const int skip = g_skip.exchange(0);
++    if (skip && id != g_play_id.load()) continue;
++    if (skip < 0) {  // the song before (or this one again, if it has played a while or is the first)
++      long long pv = pos > 3000 ? 0 : (g_cur_block.load() ? PrevSongInBlock(g_cur_block.load(), id) : 0);
++      if (!pv && pos <= 3000 && played.size() >= 2 && played.back() == id) {  // the song heard before this one
++        played.pop_back();
++        pv = played.back();
++        played.pop_back();
++      }
++      bool d = false;
++      MLOG("skip back from song %lld to song %lld", (long long)id, pv ? pv : (long long)id);
++      if (!pv) {  // the same song again: playing a song that is playing does not restart it
++        RunScript("tell application \"Music\" to set player position to 0", &d);
++        cur_id = -1;
++        seen_id = 0;
++        continue;
++      }
++      if (PlaySong(pv, 0, &d)) {
++        g_play_id = pv;
++        cur_id = -1;
++        seen_id = 0;
++      }
++      continue;
++    }
++    // The song of the game's track ended without this seeing it (a poll came late, or the Music app was
++    // paused or the car stopped meanwhile) and the Music app went on by itself: it played the same song
++    // again (its position went back) or another one. The end is handled now, as if it had just been seen.
++    int64_t remaining;
++    if (skip > 0) {
++      MLOG("skip forward from song %lld", (long long)id);
++      remaining = 0;
++    } else if (seen_id && seen_id == g_play_id.load() &&
++        ((id == seen_id && pos + 3000 < seen_pos) || id != seen_id)) {
++      MLOG("the Music app went past the end of song %lld (now song %lld at %lld s, it was at %lld s): the end is handled now",
++           (long long)seen_id, (long long)id, (long long)(pos / 1000), (long long)(seen_pos / 1000));
++      if (id == seen_id) MLOG("the Music app played the same song again (its queue was empty)");
++      id = seen_id;
++      remaining = 0;
++    } else {
++      if (id != g_play_id.load()) continue;  // not the song of the game's track
++      seen_id = id;
++      seen_pos = pos;
++      {
++        std::lock_guard<std::mutex> l(g_last_mu);
++        g_last_song = {id, pos + (t1 - t0) / 2, t1, dur};
++      }
++      remaining = dur - pos - (t1 - t0) / 2;
++      g_song_end_ms = t1 + remaining;
++      if (remaining > 2500) {
++        for (int64_t w = std::min<int64_t>(remaining - 2500, 3000); w > 0 && !g_skip.load(); w -= 100)
++          std::this_thread::sleep_for(std::chrono::milliseconds(100));
++        continue;
++      }
++    }
++    seen_id = 0;
++    MLOG("the end of song %lld", (long long)id);
++    while (remaining > 250 && !g_stop) {
++      const int64_t step = std::min<int64_t>(remaining - 250, 100);
++      std::this_thread::sleep_for(std::chrono::milliseconds(step));
++      remaining -= step;
++    }
++    // The radio may have gone off while this waited (out of the car): nothing goes on then; the track starts
++    // again, where it is, when the radio does.
++    if (!g_injector.Active() || g_hold.load()) {
++      cur_id = -1;
++      was_active = false;
++      continue;
++    }
++    // A block of songs: the next one goes on at once (the game's track is one for the whole block).
++    {
++      const long long nx = g_cur_block.load() ? NextSongInBlock(g_cur_block.load(), id) : 0;
++      if (nx) {
++        bool d = false;
++        if (PlaySong(nx, 0, &d)) {
++          MLOG("the block goes on: song %lld after song %lld", nx, (long long)id);
++          g_play_id = nx;
++          cur_id = -1;
++          continue;
++        }
++      }
++    }
++    // The game's track may have a long while to run still (the song came back
++    // in the middle): another song of the playlist goes on, not silence. A track
++    // that runs as it should has about its margin left (6 s) and a few more.
++    if (g_track_left_ms.load() > 20000) {
++      int64_t other = 0;
++      {
++        std::lock_guard<std::mutex> l(g_songs_mu);
++        if (g_songs.size() > 1) {
++          for (int tries = 0; tries < 8 && (!other || other == id); ++tries) other = g_songs[rng() % g_songs.size()].first;
++        }
++      }
++      if (other && other != id) {
++        bool d = false;
++        MLOG("the song ends with %lld ms of the track left: song %lld goes on", (long long)g_track_left_ms.load(), (long long)other);
++        if (PlaySong(other, 0, &d)) {
++          g_play_id = other;
++          cur_id = -1;
++          continue;
++        }
++      }
++    }
++    g_hold = true;
++    bool d = false;
++    PauseMusic(&d);
++    MLOG("the song is ending: talk next (song %lld)", (long long)id);
++    const int64_t gave = NowMs();
++    // The game's next track may be found at once, with the injector never seen off in between (a wait for
++    // "not active" then never ended, and the next song did not start until the station was changed): a
++    // new track ends the wait too.
++    const int streams_then = g_streams.load();
++    while (g_injector.Active() && g_streams.load() == streams_then && !g_stop)
++      std::this_thread::sleep_for(std::chrono::milliseconds(100));
++    MLOG("the track ended %lld ms after the song did", (long long)(NowMs() - gave));
++    // The next track may be found at once: the hold ends here, not at an edge that may be missed.
++    g_hold = false;
++    g_song_end_ms = 0;
++    was_active = false;
++    cur_id = -1;
++  }
++}
++
++// Hands the player-music reader (a library of its own) the function that tells which file it opens.
++void RegisterWmvHook() {
++  typedef void (*Setter)(void (*)(const char*));
++  if (auto set = reinterpret_cast<Setter>(dlsym(RTLD_DEFAULT, "GtaivWmvSetOnOpen"))) {
++    set(&OnWmvOpen);
++    MLOG("the music file reader is hooked");
++  } else {
++    MLOG("the music file reader was not found: the game's tracks cannot be told apart");
++  }
++}
++
++// Plays and pauses the Music app, and taps it, as the radio goes on and off.
++void ControlLoop() {
++  const int target = TargetStation();
++  const bool capture = CaptureWanted();
++  bool playing = false;
++  int played_streams = 0;
++  bool tapped = false;
++  bool fallback = false;       // no tap: the Music app plays on the speakers
++  int64_t not_wanted_since = 0;
++  int64_t off_since = 0;       // off the station
++  int64_t next_try = 0, first_try = 0;
++  int32_t logged_station = -2;
++  bool logged_active = false;
++  for (;;) {
++    std::this_thread::sleep_for(std::chrono::milliseconds(150));
++    if (g_stop || g_denied) return;
++    const int64_t now = NowMs();
++    const int64_t last = g_last_tick_ms.load();
++    const bool active = RadioLive(last, now);
++    const int32_t station = g_station.load();
++    if (active != logged_active || (active && station != logged_station)) {
++      if (active)
++        MLOG("radio playing: station %d (hash 0x%08X) at wall %lld ms", station, g_hash.load(), (long long)NowMs());
++      else
++        MLOG("radio stopped");
++      logged_active = active;
++      logged_station = station;
++    }
++    const bool on_target = active && target >= 0 && station == target;
++    static bool was_on_target = false;
++    if (on_target && !was_on_target) g_tune_streams = g_streams.load();
++    was_on_target = on_target;
++    if (on_target) off_since = 0;
++    else if (!off_since) off_since = now;
++
++    bool denied = false;
++    if (capture && on_target && !tapped && !fallback) {
++      // Tap the Music app before it plays, so that its first notes do not
++      // reach the speakers.
++      if (!first_try) first_try = now;
++      if (now >= next_try) {
++        next_try = now + 2000;
++        LaunchMusic(&denied);
++        std::string why;
++        // The tap is made before anything plays (a song heard first on the
++        // speakers, outside the game, is what this avoids).
++        if (!denied && g_capture.Start(&why, true)) {
++          tapped = true;
++        } else if (!denied) {
++          static std::atomic<int> told{0};
++          if (told.fetch_add(1) < 3) MLOG("no capture yet: %s", why.c_str());
++        }
++      }
++      if (!tapped && !denied && now - first_try > 8000) {
++        fallback = true;  // the Music app plays on its own
++        MLOG("no capture: the Music app will play on the speakers");
++      }
++    }
++    if (denied) {
++      g_denied = true;
++      return;
++    }
++
++    // The tap goes when the radio has been off a while: the Music app is
++    // heard on the speakers again.
++    if (tapped && off_since && now - off_since > 10000) {
++      g_capture.Stop();
++      tapped = false;
++      first_try = 0;
++    }
++    if (fallback && off_since && now - off_since > 10000) {
++      fallback = false;
++      first_try = 0;
++    }
++
++    bool want;
++    if (!capture || fallback) {
++      want = on_target;
++    } else if (tapped) {
++      // Playing while the game's placeholder track has its voices; the
++      // station's own talk between tracks pauses it.
++      // Only while the track is really being read: the stream's voices exist
++      // during the station's talk too, paused, and a song must not play away then.
++      want = on_target && g_injector.Active() && g_moving.load() && !g_hold.load();
++    } else {
++      want = false;  // not tapped yet: not before it is
++    }
++    if (want) not_wanted_since = 0;
++    else if (!not_wanted_since) not_wanted_since = now;
++    // A blink of the voices being found again does not pause it.
++    if (!want && playing && on_target && not_wanted_since && now - not_wanted_since < 1500 && g_streams.load() == played_streams) continue;
++    // A track that follows another at once (the game cut the last one): its song goes on at once.
++    const bool next_track = want && playing && g_streams.load() != played_streams;
++    if (want == playing && !next_track) continue;
++    playing = want;
++    {
++      static const int64_t t0 = NowMs();
++      MLOG("%s the Music app (t=%llds, on station %d, stream %s)", want ? "playing" : "pausing",
++           (long long)((now - t0) / 1000), on_target ? 1 : 0, g_injector.Active() ? "there" : "gone");
++    }
++    if (want) {
++      // A track the game just opened: its song. Otherwise (the pause menu, the
++      // car) the song that was playing goes on.
++      int64_t next = 0;
++      const int streams = g_streams.load();
++      const bool new_track = streams != played_streams;
++      played_streams = streams;
++      if (new_track) {
++        std::lock_guard<std::mutex> l(g_open_mu);
++        next = SongForLength(g_found_len_ms.load());  // the file's own length says which song it is
++        if (next) {
++          for (auto it = g_opened.begin(); it != g_opened.end(); ++it)
++            if (*it == next) {
++              g_opened.erase(it);
++              break;
++            }
++        } else if (!g_opened.empty()) {
++          next = g_opened.front();
++          g_opened.pop_front();
++        }
++      }
++      int64_t offset = g_start_ms.load();  // where in the track's file the game started it (a block of songs)
++      {
++        // The same song as before, soon after: a radio goes on where it was.
++        std::lock_guard<std::mutex> l(g_last_mu);
++        const int64_t start_of_last = next ? BlockStartOf(next, g_last_song.id) : -1;
++        if (next && start_of_last >= 0 && now - g_last_song.at_ms < 180000 && g_start_ms.load() < 2000) {
++          const int64_t resume = start_of_last + g_last_song.pos_ms + (now - g_last_song.at_ms);
++          const int64_t len = BlockTotalMs(next);
++          // It goes on where it was, however far it had got; only a block that had really ended starts again.
++          if (len <= 0 || resume + 2000 < len) {
++            offset = resume;
++            g_seek_ms = resume;
++            MLOG("the same song as before: it goes on at %lld ms of its track", (long long)offset);
++          } else {
++            MLOG("the same song had ended (%lld of %lld ms): it starts again", (long long)resume, (long long)len);
++          }
++        }
++      }
++      long long song_now = next;
++      int64_t song_offset = offset;
++      if (next) LocateInBlock(next, offset, &song_now, &song_offset);
++      {
++        // A song that is not the game's track's (a skip changed the song, the track stayed): coming back to the
++        // station, that song goes on where it was, not the track's first one from its start.
++        std::lock_guard<std::mutex> l(g_last_mu);
++        if (next && g_last_song.id && g_start_ms.load() < 2000 && BlockStartOf(next, g_last_song.id) < 0 &&
++            now - g_last_song.at_ms < 180000) {
++          const int64_t resume = g_last_song.pos_ms + (now - g_last_song.at_ms);
++          if (g_last_song.dur_ms > 0 && resume + 2000 < g_last_song.dur_ms) {
++            song_now = g_last_song.id;
++            song_offset = resume;
++            MLOG("the song that was playing (%lld) goes on at %lld ms, not the track's own song", (long long)song_now, (long long)resume);
++          }
++        }
++      }
++      if (!next && g_we_started.load() && g_play_id.load() && ResumeMusic(&denied)) {
++        MLOG("the song %lld goes on where it was", (long long)g_play_id.load());
++      } else if (next && PlaySong(song_now, song_offset, &denied)) {
++        g_play_id = song_now;
++        g_cur_block = next;
++        g_we_started = true;
++        MLOG("playing song %lld for the game's track (block %lld)", (long long)song_now, (long long)next);
++      }
++      else if (!denied && StartPlaylist(&denied))
++        g_we_started = true;
++    } else {
++      PauseMusic(&denied);
++    }
++    if (denied) {
++      g_denied = true;
++      return;
++    }
++  }
++}
++
++// The d-pad's left and right, as the game reads them, while the playlist plays: a short press changes the
++// station as it always did (it reaches the game when the button is let go), a press held for half a second
++// skips to the song before (left) or after (right) and does not reach the game.
++void DpadFilter(bool* left, bool* right) {
++  static std::mutex mu;
++  struct Side { bool down = false, fired = false; int64_t at = 0, pulse_until = 0; };
++  static Side side[2];
++  std::lock_guard<std::mutex> l(mu);
++  bool* raw[2] = {left, right};
++  const int64_t now = NowMs();
++  const bool ours = g_injector.Active();
++  for (int i = 0; i < 2; ++i) {
++    Side& s = side[i];
++    const bool pressed = *raw[i];
++    if (!ours && !s.down && now >= s.pulse_until) continue;  // not our station: untouched
++    if (pressed) {
++      if (!s.down) { s.down = true; s.fired = false; s.at = now; }
++      else if (!s.fired && now - s.at >= 500) {
++        s.fired = true;
++        g_skip = i ? 1 : -1;
++      }
++    } else if (s.down) {
++      s.down = false;
++      if (!s.fired && now - s.at < 500) s.pulse_until = now + 120;
++    }
++    if (pressed && !ours && !s.down) continue;
++    *raw[i] = now < s.pulse_until;
++  }
++}
++
++// Keys of their own to skip: B the song before, N the next one.
++void KeyLoop() {
++  bool was[2] = {false, false};
++  for (;;) {
++    std::this_thread::sleep_for(std::chrono::milliseconds(20));
++    if (g_stop) return;
++    const bool now[2] = {recomp::g_key_down[0x42].load() != 0, recomp::g_key_down[0x4E].load() != 0};
++    for (int i = 0; i < 2; ++i) {
++      if (now[i] && !was[i] && g_injector.Active()) g_skip = i ? 1 : -1;
++      was[i] = now[i];
++    }
++  }
++}
++
++void Start() {
++  RegisterWmvHook();
++  if (TargetStation() < 0)
++    MLOG("no station chosen (GTAIV_MUSIC_STATION): only logging the stations you tune in");
++  else
++    MLOG("playlist \"%s\" will play on station %d (%s)", PlaylistName().c_str(), TargetStation(),
++         CaptureWanted() ? "through the game's radio" : "on the speakers");
++  std::atexit(AtExit);
++  std::thread(ControlLoop).detach();
++  if (CaptureWanted()) {
++    std::thread(InjectLoop).detach();
++    std::thread(SongLoop).detach();
++    std::thread(KeyLoop).detach();
++    recomp::hle::SetPadDpadFilter(DpadFilter);
++  }
++}
++
++}  // namespace
++
++bool Enabled() {
++  static const bool on = [] {
++    const char* e = std::getenv("GTAIV_MUSIC_RADIO");
++    return e && *e == '1';
++  }();
++  return on;
++}
++
++bool EndOfTrackRequested() { return g_eof.load(std::memory_order_relaxed); }
++
++
++void LogUserMusic(const char* what, uint32_t handle, uint32_t a, uint32_t b) {
++  if (!Enabled() || !Verbose()) return;
++  static std::atomic<int> n{0};
++  if (n.fetch_add(1) < 400) MLOG("file: %s handle %X (%X, %X)", what, handle, a, b);
++}
++
++void OnTrackOpened() {
++  if (!Enabled()) return;
++  if (g_eof.exchange(false)) MLOG("a new track was opened %lld ms after the end was asked", (long long)(NowMs() - g_eof_ms.load()));
++}
++
++void OnStartup() {
++  if (!Enabled()) return;
++  AtmosOffAtStartup();
++  // Before the game starts, so that its own scan of the User Music folder (at
++  // its start) finds the songs the playlist has now: the Music app is opened
++  // and asked for the playlist (the first time, macOS asks to let the game control it).
++  {
++    bool denied = false;
++    if (LaunchMusic(&denied) && !denied) {
++      for (int i = 0; i < 6 && !MakePlaceholders(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(700));
++    }
++  }
++  std::thread([] {
++    // Not before the game has its window: AppKit objects made earlier by another
++    // thread stop the game's event loop (it ends at once).
++    std::this_thread::sleep_for(std::chrono::seconds(10));
++    bool denied = false;
++    if (!LaunchMusic(&denied) || denied) return;
++    // Any event to the app makes macOS ask (once) to let the game control it.
++    RunScript("tell application \"Music\" to get player state", &denied);
++    MLOG("the Music app answered: its permission is given");
++    MakePlaceholders();
++    // The audio-capture permission is asked at the first tap: a short one that
++    // hears nothing (it is not muted and is let go at once) makes macOS ask now.
++    Class cls = NSClassFromString(@"CATapDescription");
++    using CreateFn = OSStatus (*)(id, AudioObjectID*);
++    using DestroyFn = OSStatus (*)(AudioObjectID);
++    static CreateFn create = reinterpret_cast<CreateFn>(dlsym(RTLD_DEFAULT, "AudioHardwareCreateProcessTap"));
++    static DestroyFn destroy = reinterpret_cast<DestroyFn>(dlsym(RTLD_DEFAULT, "AudioHardwareDestroyProcessTap"));
++    if (!cls || !create || !destroy) return;
++    // macOS asks for the audio-capture permission when a capture of an app's
++    // audio starts: a short one of the Music app, stopped at once, asks now.
++    for (int tries = 0; tries < 30; ++tries) {
++      std::string why;
++      if (g_capture.Start(&why, true)) {
++        g_capture.Stop();
++        MLOG("the audio-capture permission check: given");
++        return;
++      }
++      if (why.find("macOS did not allow") != std::string::npos || why.find("could not") != std::string::npos) {
++        MLOG("the audio-capture permission check: %s", why.c_str());
++        return;
++      }
++      std::this_thread::sleep_for(std::chrono::milliseconds(500));
++    }
++    MLOG("the audio-capture permission check: the Music app has no audio process yet");
++  }).detach();
++}
++
++void OnExit() {
++  if (!Enabled()) return;
++  g_on_exit = true;
++  if (g_started.load()) AtExit();
++  // The playlist may have grown while it played: the silent tracks are made
++  // again now, so that the game's automatic scan finds them at its next start.
++  @autoreleasepool {
++    if ([NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.Music"].count) MakePlaceholders();
++  }
++  AtmosBackAtExit();
++}
++
++void OnVoiceStop(int kind, uint32_t voice) {
++  if (!Enabled() || !Verbose() || !voice) return;
++  const uint32_t total = Rd(voice + 0xA0);
++  if (total < 1000000) return;  // only the streams
++  if (kind == 4 && !(Rd(voice + 0x8C) & 8)) return;  // a stop of a voice that is not playing: nothing
++  const uint32_t src = Rd(voice + 0x130);
++  MLOG("voice %08x stop kind %d at %lld ms: flags %02x, total %u, source counter %u", voice, kind,
++       (long long)NowMs(), unsigned(Rd(voice + 0x8C) & 0xFF), total, src ? Rd(src + 0x18) : 0u);
++}
++
++bool OnVoiceKill(uint32_t voice) {
++  if (!Enabled() || !voice) return true;
++  if (Rd(voice + 0xA0) < 1000000) return true;  // not a stream
++  if (!g_injector.Active() || g_station.load() != TargetStation()) return true;  // not our music
++  if (FadeMsSetting() == 0) return true;  // no fade-out: the kill goes through as the game asks
++  const int64_t now = NowMs();
++  std::lock_guard<std::mutex> l(g_kill_mu);
++  auto it = g_kill_deadline.find(voice);
++  if (it == g_kill_deadline.end()) {
++    g_kill_deadline[voice] = now + FadeMsSetting();
++    int64_t zero = 0;
++    g_fade_start_ms.compare_exchange_strong(zero, now);
++    MLOG("the game kills the radio's voice %08x: the music fades out first (%lld ms)", voice, (long long)FadeMsSetting());
++    return false;
++  }
++  if (now < it->second) return false;
++  g_kill_deadline.erase(it);
++  if (g_kill_deadline.empty()) g_fade_start_ms.store(0);
++  MLOG("the voice %08x is killed now", voice);
++  return true;
++}
++
++// Is this voice still alive in the game's pool, with its stream source? (a kill of a destroyed one would crash)
++bool VoiceAlive(uint32_t va) {
++  const uint32_t pool = Rd(kVoicePool);
++  if (!pool) return false;
++  const uint32_t vbase = Rd(pool), flags = Rd(pool + 4), vcount = Rd(pool + 0x28);
++  if (!vbase || !flags || vcount == 0 || vcount > 1024) return false;
++  if (va < vbase || (va - vbase) % kVoiceSize != 0) return false;
++  const uint32_t k = (va - vbase) / kVoiceSize;
++  if (k >= vcount || !Committed(flags + k, 1) || (recomp::Rd8(flags + k) & 0x80)) return false;
++  if (Rd(va) != kVoiceVtable) return false;
++  const uint32_t src = Rd(va + 0x130);
++  return src && Committed(src, 0x20);
++}
++
++// The game destroys a voice: its pending kill is no longer ours to do.
++void OnVoiceGone(uint32_t voice) {
++  std::lock_guard<std::mutex> l(g_kill_mu);
++  if (g_kill_deadline.erase(voice) && g_kill_deadline.empty()) g_fade_start_ms.store(0);
++}
++
++uint32_t OverdueKill() {
++  if (!Enabled()) return 0;
++  std::lock_guard<std::mutex> l(g_kill_mu);
++  const int64_t now = NowMs();
++  for (auto it = g_kill_deadline.begin(); it != g_kill_deadline.end();) {
++    if (now > it->second + 250) {
++      if (VoiceAlive(it->first)) return it->first;  // the game did not ask again: it is done for it
++      it = g_kill_deadline.erase(it);               // gone by itself
++    } else {
++      ++it;
++    }
++  }
++  return 0;
++}
++
++// The game decides, when a track ends, what follows (0x7D6380): logged to learn its answers.
++void OnNextKind(uint32_t station, uint32_t kind) {
++  if (!station || !Committed(station, 0x1928)) return;
++  const uint32_t cur = recomp::Rd8(station + 0x1917);
++  const uint32_t base = station + cur * 0xBD0;
++  static uint64_t last = 0;
++  const uint64_t key = (uint64_t(kind) << 56) ^ (uint64_t(recomp::Rd8(base + 0xBC0)) << 48) ^ (uint64_t(Rd(station + 0x1910)) << 32) ^
++                       (uint64_t(recomp::Rd8(station + 0x191F)) << 24) ^ (uint64_t(recomp::Rd8(station + 0x1929)) << 16) ^
++                       (uint64_t(recomp::Rd8(station + 0x1930)) << 8) ^ recomp::Rd8(station + 0x1926);
++  if (key == last) return;
++  last = key;
++  MLOG("next kind %u after a track of type %02x (songs since the last talk %u; flags 191f %u 1929 %u 1930 %u 1926 %u; station player %u)", kind,
++       recomp::Rd8(base + 0xBC0), Rd(station + 0x1910), recomp::Rd8(station + 0x191F), recomp::Rd8(station + 0x1929),
++       recomp::Rd8(station + 0x1930), recomp::Rd8(station + 0x1926), cur);
++}
++
++void OnRadioPlaying(uint32_t station_index, uint32_t station_hash) {
++  if (!Enabled()) return;
++  g_station.store(int32_t(station_index), std::memory_order_relaxed);
++  g_hash.store(station_hash, std::memory_order_relaxed);
++  g_last_tick_ms.store(NowMs(), std::memory_order_relaxed);
++  if (!g_started.exchange(true)) Start();
++}
++
++}  // namespace gtaiv::music_radio
++
++#else  // not the Mac: the module does nothing
++
++namespace gtaiv::music_radio {
++bool Enabled() { return false; }
++bool EndOfTrackRequested() { return false; }
++void OnStartup() {}
++void OnTrackOpened() {}
++void LogUserMusic(const char*, uint32_t, uint32_t, uint32_t) {}
++void OnExit() {}
++void OnRadioPlaying(uint32_t, uint32_t) {}
++void OnVoiceStop(int, uint32_t) {}
++bool OnVoiceKill(uint32_t) { return true; }
++uint32_t OverdueKill() { return 0; }
++void OnVoiceGone(uint32_t) {}
++void OnNextKind(uint32_t, uint32_t) {}
++}  // namespace gtaiv::music_radio
++
++#endif
+diff --git a/src/steam_achievements.cpp b/src/steam_achievements.cpp
+new file mode 100644
+index 0000000..84ef1fb
+--- /dev/null
++++ b/src/steam_achievements.cpp
+@@ -0,0 +1,607 @@
++// Steam achievements for the PC game; see steam_achievements.h.
++//
++// How it talks to Steam: the Steam client's own steamclient.dylib exports
++// CreateInterface and the Steam_* pipe functions. That is all the Steamworks
++// library does underneath, so this opens the same pipe the same way: the app
++// id comes from the SteamAppId / SteamGameId environment variables, the
++// interface is ISteamClient ("SteamClient023") and the achievements are
++// ISteamUserStats ("STEAMUSERSTATS_INTERFACE_VERSION013"). Methods are called
++// by their position in the interface's table, in the order of Valve's public
++// headers (isteamclient.h, isteamuserstats.h). Only these positions are used:
++// ISteamClient 0 CreateSteamPipe, 1 BReleaseSteamPipe, 2 ConnectToGlobalUser,
++// 13 GetISteamUserStats; ISteamUserStats 5 GetAchievement, 6 SetAchievement,
++// 9 StoreStats, 13 GetNumAchievements. ClearAchievement (7) is never called.
++//
++// The reads (5, 8, 13, 14) were checked against a real client before this was
++// written: the numbers of achievements and the unlock times came back right.
++#include "steam_achievements.h"
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cstdarg>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <iterator>
++#include <map>
++#include <mutex>
++#include <set>
++#include <string>
++#include <thread>
++#include <vector>
++
++#include "runtime/log.h"
++
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
++
++#define SLOG(...) ::recomp::WarnF("steam: " __VA_ARGS__)
++
++namespace gtaiv::steam_ach {
++namespace {
++
++// The game's script index (the id XUserWriteAchievements carries) and the API
++// name of the same achievement on Steam (Grand Theft Auto IV: The Complete
++// Edition, app 12210). Indices 1-40 were checked against the GTAMods wiki
++// (AWARD_ACHIEVEMENT) and match the Steam titles one to one. 41-50 are the
++// ten Live multiplayer achievements, which Steam does not have. 51-65 are the
++// two episodes (TLAD, then TBoGT) in the order the community documents; they
++// are matched by title and not yet checked against a running episode.
++struct Entry {
++  uint32_t id;
++  const char* api;
++  const char* name;         // the title on Steam (English: the game has no other language there)
++  const char* description;  // and its description
++};
++constexpr Entry kTable[] = {
++    {1, "THETOUR", "Off The Boat",
++     "Complete the first mission."},
++    {2, "SCOREDARTGAME", "One Hundred And Eighty",
++     "In a darts game score 180 with 3 darts."},
++    {3, "POOLWIN", "Pool Shark",
++     "Beat a friend at pool."},
++    {4, "QUBBEAT", "King of QUB3D",
++     "Beat the High Score in QUB3D."},
++    {5, "MELEECOUNTER", "Finish Him",
++     "Complete 10 melee counters in 4 minutes."},
++    {6, "STREETRACE", "Genetically Superior",
++     "Come first in 20 singleplayer street races."},
++    {7, "BIKEWHEELIE", "Wheelie Rider",
++     "Do a wheelie lasting at least 500 feet on a motorbike."},
++    {8, "TURKEY", "Gobble Gobble",
++     "Score 3 strikes in a row, a turkey, in 10-pin bowling."},
++    {9, "SATAXI", "Driving Mr. Bellic",
++     "Unlock the special ability of taxi."},
++    {10, "CARROLLS", "Rolled Over",
++     "Do 5 car rolls in a row from one crash."},
++    {11, "LOSERATING", "Walk Free",
++     "Lose a 4 star wanted rating by outrunning the cops."},
++    {12, "DRUGDONE", "Courier Service",
++     "Complete all 10 package delivery jobs."},
++    {13, "SAGUNCAR", "Retail Therapy",
++     "Unlock the special ability of buying guns from a friend."},
++    {14, "CHAINREACTION", "Chain Reaction",
++     "You must blow up 10 vehicles in 10 seconds."},
++    {15, "WANTEDLEVEL6STARSURVIVAL", "One Man Army",
++     "Survive 5 minutes on 6 star wanted level."},
++    {16, "KEYMISSION1", "Lowest Point",
++     "Complete mission \"Roman's Sorrow\"."},
++    {17, "IMPORTDONE", "Order Fulfilled",
++     "Complete all 10 Exotic Export orders."},
++    {18, "WANTEDDONE", "Manhunt",
++     "Complete the most wanted side missions from the police computer."},
++    {19, "VIGILDONE", "Cleaned The Mean Streets",
++     "Capture 20 criminals through the police computer."},
++    {20, "KEYMISSION0", "Fed The Fish",
++     "Complete the mission \"Uncle Vlad\"."},
++    {21, "TAXIPASSANGER", "It'll Cost Ya",
++     "Complete a taxi ride without skipping from one island to another."},
++    {22, "ALLHELITOURTAKEN", "Sightseer",
++     "Fly on all helicopter tours of Liberty City."},
++    {23, "DATING", "Warm Coffee",
++     "Successfully date a girl to be invited into her house."},
++    {24, "SAHELI", "That's How We Roll!",
++     "Unlock the special ability of helicopter."},
++    {25, "HALFMILLION", "Half Million",
++     "Reach a balance of $500,000."},
++    {26, "KEYMISSION2", "Impossible Trinity",
++     "Complete mission \"Museum Piece\"."},
++    {27, "OPENEDALDERNEY", "Full Exploration",
++     "Unlock all the islands."},
++    {28, "SMSTHEFTDONE", "You Got The Message",
++     "Deliver all 30 cars ordered through text message."},
++    {29, "USJDONE", "Dare Devil",
++     "Complete 100% of the unique stunt jumps."},
++    {30, "ASSASSIN", "Assassin's Greed",
++     "Complete all 9 assassin missions."},
++    {31, "HIDDENPACKAGES", "Endangered Species",
++     "Collect every hidden package in the game."},
++    {32, "UNDERALLBRIDGES", "Under The Radar",
++     "Fly underneath the main bridges in the game that cross water with a helicopter."},
++    {33, "SABOMBCAR", "Dial B For Bomb",
++     "Unlock the special ability of phoning for a bomb to be placed."},
++    {34, "KEYMISSION3", "Gracefully Taken",
++     "Complete mission \"I'll Take Her\"."},
++    {35, "FRIENDSLIKEYOU", "Liberty City (5)",
++     "After meeting all possible friends, the ones left alive all like you above 90%."},
++    {36, "METRANDOM", "No More Strangers",
++     "Meet all random characters."},
++    {37, "KEYMISSION4", "That Special Someone",
++     "Complete mission \"That Special Someone\"."},
++    {38, "STORYDONE", "You Won!",
++     "Complete the final mission."},
++    {39, "STREETLIGHTSDOWN", "Liberty City Minute",
++     "Complete the story missions in less than 30 hours."},
++    {40, "GAMECOMPLETION100", "Key To The City",
++     "Achieve 100% in \"Game progress\" statistic."},
++    {51, "E1INTRO", "TLAD: One Percenter",
++     "Help Billy get his bike back. (The Lost and Damned)"},
++    {52, "E1BECOMELEADER", "TLAD: The Lost Boy",
++     "Become leader of The Lost. (The Lost and Damned)"},
++    {53, "E1FINISHSTORY", "TLAD: Easy Rider",
++     "Finish the story. (The Lost and Damned)"},
++    {54, "E1KNOCKOFF", "TLAD: Get Good Wood",
++     "In the bike races, whack off 69 bikers with a bat. (The Lost and Damned)"},
++    {55, "E1BUDDYSTAT", "TLAD: Full Chat",
++     "Build Terry and Clay's toughness to 100%. (The Lost and Damned)"},
++    {56, "E2BASEJUMP", "TBoGT: Gone Down",
++     "Complete all base jumps. (The Ballad of Gay Tony)"},
++    {57, "E2TRINITY", "TBoGT: Diamonds Forever",
++     "Complete the Trinity. (The Ballad of Gay Tony)"},
++    {58, "E2GOLF", "TBoGT: Four Play",
++     "Hit a flag with a golf ball four times. (The Ballad of Gay Tony)"},
++    {59, "E2FIGHTC", "TBoGT: Bear Fight",
++     "Win the L.C. Cage Fighters championship. (The Ballad of Gay Tony)"},
++    {60, "E2DANCE", "TBoGT: Catch the Bus",
++     "Dance perfectly in both Tony's nightclubs. (The Ballad of Gay Tony)"},
++    {61, "E2DRUGS", "TBoGT: Snow Queen",
++     "Complete 25 drug wars. (The Ballad of Gay Tony)"},
++    {62, "E2FREEFALL", "TBoGT: Adrenaline Junkie",
++     "Freefall for the longest possible time. (The Ballad of Gay Tony)"},
++    {63, "E2STORY", "TBoGT: Maestro",
++     "Finish the Ballad. (The Ballad of Gay Tony)"},
++    {64, "E2FAIRFLAIR", "TBoGT: Past the Velvet Rope",
++     "Score 80% or above in all missions. (The Ballad of Gay Tony)"},
++    {65, "E2ALLFLAIR", "TBoGT: Gold Star",
++     "Score 100% in all missions. (The Ballad of Gay Tony)"},
++};
++
++const Entry* Find(uint32_t id) {
++  for (const Entry& e : kTable)
++    if (e.id == id) return &e;
++  return nullptr;
++}
++
++const char* ApiName(uint32_t id) {
++  const Entry* e = Find(id);
++  return e ? e->api : nullptr;
++}
++
++// Ids the game reported that Steam has not confirmed yet, kept in a file so
++// an unlock made while Steam was closed is sent the next time.
++struct State {
++  std::mutex mu;
++  std::set<uint32_t> pending;
++  std::atomic<bool> started{false};
++};
++State& St() {
++  static State* s = new State;  // never destroyed: the worker may outlive main
++  return *s;
++}
++
++std::filesystem::path PendingPath() {
++  const char* home = std::getenv("HOME");
++  if (!home || !*home) return {};
++  return std::filesystem::path(home) / "Library/Application Support/gtaiv/steam_achievements_pending.txt";
++}
++
++void LoadPending() {
++  const auto path = PendingPath();
++  if (path.empty()) return;
++  std::ifstream in(path);
++  uint32_t id = 0;
++  std::lock_guard<std::mutex> l(St().mu);
++  while (in >> id)
++    if (id) St().pending.insert(id);
++}
++
++// Caller holds the lock.
++void SavePendingLocked() {
++  const auto path = PendingPath();
++  if (path.empty()) return;
++  std::error_code ec;
++  std::filesystem::create_directories(path.parent_path(), ec);
++  if (St().pending.empty()) {
++    std::filesystem::remove(path, ec);
++    return;
++  }
++  std::ofstream out(path, std::ios::trunc);
++  for (uint32_t id : St().pending) out << id << '\n';
++}
++
++}  // namespace
++
++#if defined(__APPLE__) && TARGET_OS_OSX
++
++}  // namespace gtaiv::steam_ach
++
++#include <CoreFoundation/CoreFoundation.h>
++#include <dlfcn.h>
++#include <fcntl.h>
++#include <signal.h>
++#include <spawn.h>
++#include <sys/wait.h>
++
++extern char** environ;
++
++namespace gtaiv::steam_ach {
++namespace {
++
++using HSteamPipe = int32_t;
++using HSteamUser = int32_t;
++
++// CallbackMsg_t of steam_api_common.h (8-byte packing).
++struct CallbackMsg {
++  int32_t user;
++  int32_t callback;
++  uint8_t* param;
++  int32_t size;
++};
++
++using CreateInterfaceFn = void* (*)(const char*, int*);
++using BGetCallbackFn = bool (*)(HSteamPipe, CallbackMsg*, void*);
++using FreeLastCallbackFn = void (*)(HSteamPipe);
++using BLoggedOnFn = bool (*)(HSteamUser, HSteamPipe);
++
++// Position of a method in an interface's table (Itanium C++ ABI).
++#define STEAM_SLOT(obj, i) ((*reinterpret_cast<void***>(obj))[i])
++
++// ISteamClient, "SteamClient023".
++constexpr int kClientCreateSteamPipe = 0;
++constexpr int kClientReleaseSteamPipe = 1;
++constexpr int kClientConnectToGlobalUser = 2;
++constexpr int kClientGetUserStats = 13;
++// ISteamUserStats, "STEAMUSERSTATS_INTERFACE_VERSION013".
++constexpr int kStatsGetAchievement = 5;
++constexpr int kStatsSetAchievement = 6;
++constexpr int kStatsStoreStats = 9;
++constexpr int kStatsGetNumAchievements = 13;
++
++// Callbacks worth a line in the log (steam_api's k_iSteamUserStatsCallbacks).
++constexpr int kCbUserStatsReceived = 1101;
++constexpr int kCbUserStatsStored = 1102;
++constexpr int kCbUserAchievementStored = 1103;
++
++struct Session {
++  void* lib = nullptr;
++  CreateInterfaceFn createInterface = nullptr;
++  BGetCallbackFn getCallback = nullptr;
++  FreeLastCallbackFn freeLast = nullptr;
++  BLoggedOnFn loggedOn = nullptr;
++
++  void* client = nullptr;
++  void* stats = nullptr;
++  HSteamPipe pipe = 0;
++  HSteamUser user = 0;
++  bool connected = false;
++  bool ready = false;  // the account's achievements are loaded
++  int notLoggedTicks = 0;
++};
++
++constexpr int kSignals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP};
++
++// steamclient may install crash handlers of its own. The game's runtime
++// relies on its own signal handlers, so they are put back after every attempt
++// to connect.
++struct SignalGuard {
++  struct sigaction saved[sizeof(kSignals) / sizeof(kSignals[0])];
++  SignalGuard() {
++    for (size_t i = 0; i < std::size(kSignals); i++) sigaction(kSignals[i], nullptr, &saved[i]);
++  }
++  ~SignalGuard() {
++    for (size_t i = 0; i < std::size(kSignals); i++) {
++      struct sigaction now;
++      sigaction(kSignals[i], nullptr, &now);
++      if (now.sa_sigaction != saved[i].sa_sigaction) {
++        sigaction(kSignals[i], &saved[i], nullptr);
++        SLOG("put back the game's handler for signal %d\n", kSignals[i]);
++      }
++    }
++  }
++};
++
++std::string SteamClientPath() {
++  if (const char* o = std::getenv("GTAIV_STEAMCLIENT")) return o;
++  const char* home = std::getenv("HOME");
++  if (!home || !*home) return {};
++  return std::string(home) +
++         "/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/steamclient.dylib";
++}
++
++void Release(Session& s) {
++  if (s.client && s.pipe)
++    reinterpret_cast<bool (*)(void*, HSteamPipe)>(STEAM_SLOT(s.client, kClientReleaseSteamPipe))(s.client, s.pipe);
++  s.client = s.stats = nullptr;
++  s.pipe = 0;
++  s.user = 0;
++  s.connected = s.ready = false;
++  s.notLoggedTicks = 0;
++}
++
++// One try. False when Steam is not there (not installed, not running, nobody
++// signed in), which is the normal case and is retried quietly.
++bool Connect(Session& s) {
++  SignalGuard guard;
++  if (!s.lib) {
++    const std::string path = SteamClientPath();
++    std::error_code ec;
++    if (path.empty() || !std::filesystem::exists(path, ec)) return false;
++    s.lib = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
++    if (!s.lib) {
++      SLOG("could not load the Steam client library: %s\n", dlerror());
++      return false;
++    }
++    s.createInterface = reinterpret_cast<CreateInterfaceFn>(dlsym(s.lib, "CreateInterface"));
++    s.getCallback = reinterpret_cast<BGetCallbackFn>(dlsym(s.lib, "Steam_BGetCallback"));
++    s.freeLast = reinterpret_cast<FreeLastCallbackFn>(dlsym(s.lib, "Steam_FreeLastCallback"));
++    s.loggedOn = reinterpret_cast<BLoggedOnFn>(dlsym(s.lib, "Steam_BLoggedOn"));
++    if (!s.createInterface || !s.getCallback || !s.freeLast) {
++      SLOG("the Steam client library lacks the functions needed; achievements off\n");
++      dlclose(s.lib);
++      s.lib = nullptr;
++      return false;
++    }
++  }
++  int rc = 0;
++  s.client = s.createInterface("SteamClient023", &rc);
++  if (!s.client) return false;
++  s.pipe = reinterpret_cast<HSteamPipe (*)(void*)>(STEAM_SLOT(s.client, kClientCreateSteamPipe))(s.client);
++  if (!s.pipe) return false;  // Steam is not running
++  s.user = reinterpret_cast<HSteamUser (*)(void*, HSteamPipe)>(STEAM_SLOT(s.client, kClientConnectToGlobalUser))(
++      s.client, s.pipe);
++  if (!s.user) {
++    Release(s);
++    return false;
++  }
++  s.stats = reinterpret_cast<void* (*)(void*, HSteamUser, HSteamPipe, const char*)>(
++      STEAM_SLOT(s.client, kClientGetUserStats))(s.client, s.user, s.pipe, "STEAMUSERSTATS_INTERFACE_VERSION013");
++  if (!s.stats) {
++    SLOG("the Steam client has no achievements interface; achievements off for now\n");
++    Release(s);
++    return false;
++  }
++  s.connected = true;
++  return true;
++}
++
++std::string AppleScriptString(const char* s) {
++  std::string out = "\"";
++  for (; *s; s++) {
++    if (*s == '"' || *s == '\\') out += '\\';
++    out += *s;
++  }
++  return out + "\"";
++}
++
++// The notification's headline in the Mac's first language; English for the
++// others. (The achievements' own titles are English: Steam has no other for
++// this game.)
++const char* Headline() {
++  char code[16] = "en";
++  if (CFArrayRef langs = CFLocaleCopyPreferredLanguages()) {
++    if (CFArrayGetCount(langs) > 0)
++      CFStringGetCString(static_cast<CFStringRef>(CFArrayGetValueAtIndex(langs, 0)), code, sizeof code,
++                         kCFStringEncodingUTF8);
++    CFRelease(langs);
++  }
++  static constexpr struct {
++    const char* lang;
++    const char* text;
++  } kHeadlines[] = {
++      {"es", "Logro desbloqueado en Steam"},     {"fr", "Succès Steam déverrouillé"},
++      {"de", "Steam-Errungenschaft freigeschaltet"}, {"it", "Obiettivo di Steam sbloccato"},
++      {"pt", "Conquista da Steam desbloqueada"}, {"ru", "Получено достижение Steam"},
++      {"zh", "已解锁 Steam 成就"},
++  };
++  for (const auto& h : kHeadlines)
++    if (std::strncmp(code, h.lang, 2) == 0) return h.text;
++  return "Steam achievement unlocked";
++}
++
++// A macOS notification for a new unlock. The game has no Steam overlay, so
++// Steam shows nothing of its own. osascript posts it from a process of its
++// own, so the game being full screen in front does not hide it. The text is
++// the table's, never the game's or Steam's. Shown with GTAIV_STEAM_NOTIFY=1.
++void Notify(const Entry& e) {
++  // Its own option, off unless the player turns it on; it does not depend on
++  // the in-game toast of the local achievements.
++  const char* on = std::getenv("GTAIV_STEAM_NOTIFY");
++  if (!on || on[0] != '1') return;
++  const std::string headline = std::string("\xF0\x9F\x8F\x86 ") + Headline();
++  const std::string script = "display notification " + AppleScriptString(e.description) + " with title " +
++                             AppleScriptString(headline.c_str()) + " subtitle " + AppleScriptString(e.name) +
++                             " sound name \"Glass\"";
++  char* argv[] = {const_cast<char*>("/usr/bin/osascript"), const_cast<char*>("-e"),
++                  const_cast<char*>(script.c_str()), nullptr};
++  posix_spawn_file_actions_t fa;
++  posix_spawn_file_actions_init(&fa);
++  posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
++  posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
++  pid_t pid = 0;
++  const int rc = posix_spawn(&pid, "/usr/bin/osascript", &fa, nullptr, argv, environ);
++  posix_spawn_file_actions_destroy(&fa);
++  if (rc != 0) {
++    SLOG("could not show the notification (error %d)\n", rc);
++    return;
++  }
++  std::thread([pid] {
++    int status = 0;
++    waitpid(pid, &status, 0);
++  }).detach();
++}
++
++void HandleCallback(const CallbackMsg& m) {
++  if (!m.param) return;
++  if (m.callback == kCbUserStatsReceived && m.size >= 12) {
++    int32_t result = 0;
++    std::memcpy(&result, m.param + 8, sizeof result);
++    SLOG("your achievements were loaded (result %d)\n", result);
++  } else if (m.callback == kCbUserStatsStored && m.size >= 12) {
++    int32_t result = 0;
++    std::memcpy(&result, m.param + 8, sizeof result);
++    SLOG("Steam stored the stats (result %d; 1 is OK)\n", result);
++  } else if (m.callback == kCbUserAchievementStored && m.size >= 9 + 8) {
++    char name[129] = {};
++    std::memcpy(name, m.param + 9, std::min<size_t>(128, size_t(m.size) - 9));
++    SLOG("Steam confirmed the achievement %s\n", name);
++  }
++}
++
++void Pump(Session& s) {
++  CallbackMsg m;
++  for (int i = 0; i < 64 && s.getCallback(s.pipe, &m, nullptr); i++) {
++    HandleCallback(m);
++    s.freeLast(s.pipe);
++  }
++}
++
++uint32_t NumAchievements(Session& s) {
++  return reinterpret_cast<uint32_t (*)(void*)>(STEAM_SLOT(s.stats, kStatsGetNumAchievements))(s.stats);
++}
++
++// Send what is pending. An id that fails is tried again on a later tick, up
++// to a few times, then left in the file for the next run.
++void Flush(Session& s, std::map<uint32_t, int>& tries) {
++  std::vector<uint32_t> ids;
++  {
++    std::lock_guard<std::mutex> l(St().mu);
++    ids.assign(St().pending.begin(), St().pending.end());
++  }
++  for (uint32_t id : ids) {
++    const char* api = ApiName(id);
++    bool drop = false;
++    if (!api) {
++      SLOG("achievement %u has no Steam counterpart (a Live multiplayer one?)\n", id);
++      drop = true;
++    } else if (tries[id] < 5) {
++      bool done = false;
++      const bool read = reinterpret_cast<bool (*)(void*, const char*, bool*)>(
++          STEAM_SLOT(s.stats, kStatsGetAchievement))(s.stats, api, &done);
++      if (!read) {
++        tries[id]++;
++        SLOG("could not read %s from Steam (try %d)\n", api, tries[id]);
++      } else if (done) {
++        SLOG("%s (id %u) was already unlocked on your account\n", api, id);
++        drop = true;
++      } else {
++        const bool set = reinterpret_cast<bool (*)(void*, const char*)>(
++            STEAM_SLOT(s.stats, kStatsSetAchievement))(s.stats, api);
++        const bool stored =
++            set && reinterpret_cast<bool (*)(void*)>(STEAM_SLOT(s.stats, kStatsStoreStats))(s.stats);
++        SLOG("unlocking %s (id %u): set=%d store=%d\n", api, id, int(set), int(stored));
++        if (stored) {
++          drop = true;
++          if (const Entry* e = Find(id)) Notify(*e);
++        } else {
++          tries[id]++;
++        }
++      }
++    }
++    if (drop) {
++      std::lock_guard<std::mutex> l(St().mu);
++      St().pending.erase(id);
++      SavePendingLocked();
++      tries.erase(id);
++    }
++  }
++}
++
++void Worker() {
++  Session s;
++  bool announced = false;
++  std::map<uint32_t, int> tries;
++  auto lastTry = std::chrono::steady_clock::now() - std::chrono::seconds(60);
++  for (;;) {
++    if (!s.connected) {
++      const auto now = std::chrono::steady_clock::now();
++      if (now - lastTry >= std::chrono::seconds(20)) {
++        lastTry = now;
++        if (Connect(s)) {
++          SLOG("connected to the Steam client as app 12210 (Grand Theft Auto IV)\n");
++          announced = true;
++        } else if (!announced) {
++          // Only said once: Steam being closed is not an error.
++          announced = true;
++          SLOG("the Steam client is not available; will keep looking for it\n");
++        }
++      }
++      if (!s.connected) {
++        std::this_thread::sleep_for(std::chrono::seconds(2));
++        continue;
++      }
++    }
++    Pump(s);
++    if (s.loggedOn) {
++      if (s.loggedOn(s.user, s.pipe)) {
++        s.notLoggedTicks = 0;
++      } else if (++s.notLoggedTicks >= 20) {  // about 5 s: Steam went away
++        SLOG("lost the connection to Steam\n");
++        Release(s);
++        announced = false;
++        continue;
++      }
++    }
++    if (!s.ready && NumAchievements(s) > 0) {
++      s.ready = true;
++      SLOG("%u Steam achievements for this game\n", NumAchievements(s));
++    }
++    if (s.ready) Flush(s, tries);
++    std::this_thread::sleep_for(std::chrono::milliseconds(250));
++  }
++}
++
++}  // namespace
++
++void EnsureStarted() {
++  if (!Enabled()) return;
++  if (St().started.exchange(true)) return;
++  // Steam reads the app id from the environment when the pipe is made. Set it
++  // here, before the worker exists, and not from the worker.
++  setenv("SteamAppId", "12210", 1);
++  setenv("SteamGameId", "12210", 1);
++  LoadPending();
++  std::thread(Worker).detach();
++}
++
++#else  // not macOS: the iPad, iPhone and Apple TV have no Steam client
++
++void EnsureStarted() {}
++
++#endif
++
++bool Enabled() {
++#if defined(__APPLE__) && TARGET_OS_OSX
++  const char* v = std::getenv("GTAIV_STEAM_ACHIEVEMENTS");
++  return v && v[0] == '1';
++#else
++  return false;
++#endif
++}
++
++void OnUnlock(uint32_t gfwl_id) {
++  if (!Enabled()) return;
++  {
++    std::lock_guard<std::mutex> l(St().mu);
++    St().pending.insert(gfwl_id);
++    SavePendingLocked();
++  }
++  const char* api = ApiName(gfwl_id);
++  SLOG("the game reported achievement %u (%s)\n", gfwl_id, api ? api : "no Steam counterpart");
++  EnsureStarted();
++}
++
++}  // namespace gtaiv::steam_ach
+diff --git a/src/steam_achievements.h b/src/steam_achievements.h
+new file mode 100644
+index 0000000..27bd662
+--- /dev/null
++++ b/src/steam_achievements.h
+@@ -0,0 +1,28 @@
++// Steam achievements for the PC game (Games for Windows - LIVE build).
++//
++// The game reports each unlock to Live (XUserWriteAchievements) with a script
++// index 1-65; x86recomp hands it to the port's achievement handler
++// (achievement_runtime.cpp). This module turns that index into the matching
++// Steam achievement of Grand Theft Auto IV: The Complete Edition (app 12210)
++// and tells the running Steam client, so the unlock lands on the player's own
++// Steam account. It talks to the client's steamclient.dylib directly (no
++// Steamworks SDK library is needed). Mac only.
++//
++// Off unless GTAIV_STEAM_ACHIEVEMENTS=1 (the launcher's Extras tab).
++#pragma once
++
++#include <cstdint>
++
++namespace gtaiv::steam_ach {
++
++// Whether the player turned the Steam sync on.
++bool Enabled();
++
++// Connects to the Steam client in a background thread (once). Safe to call
++// from any thread, any number of times.
++void EnsureStarted();
++
++// The game unlocked the achievement with this script index.
++void OnUnlock(uint32_t gfwl_id);
++
++}  // namespace gtaiv::steam_ach
+diff --git a/tests/launcher_options_test.mm b/tests/launcher_options_test.mm
+index a72abdb..73ae8c8 100644
+--- a/tests/launcher_options_test.mm
++++ b/tests/launcher_options_test.mm
+@@ -36,8 +36,13 @@ void TestExtras() {
+     @"Episodes", @"EpisodeRadioOwn", @"TurnIndicators", @"TurnIndicatorsManual", @"RouteIndicators", @"PadIcons",
+     @"NowPlaying", @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements"
+   ];
++  const Fix* music = Find(@"MusicRadio");
++  EXPECT(music && music->extra && !music->on && !IpadExtraShown(*music));
+   const Fix* spatial = Find(@"SpatialAudio");
+   EXPECT(spatial && spatial->extra && spatial->on && !spatial->hidden);
++  // More buffer over Bluetooth: an extra of the Mac's only, on by default.
++  const Fix* btbuf = Find(@"SpatialBluetoothBuffer");
++  EXPECT(btbuf && btbuf->extra && btbuf->on && !IpadExtraShown(*btbuf));
+   EXPECT(spatial && !IpadExtraShown(*spatial));
+   // The trainer patches the game's code at run time: the Mac's only, off.
+   const Fix* trainer = Find(@"Trainer");
+@@ -46,6 +51,11 @@ void TestExtras() {
+   // The higher TLAD bike camera changes the stock camera: off.
+   const Fix* bike = Find(@"TladBikeCamera");
+   EXPECT(bike && !bike->extra && !bike->on && !bike->hidden);
++  // The Steam sync needs the Mac's Steam client: off until turned on.
++  const Fix* steam = Find(@"SteamAchievements");
++  EXPECT(steam && steam->extra && !steam->on && !IpadExtraShown(*steam));
++  const Fix* notify = Find(@"SteamNotify");
++  EXPECT(notify && notify->extra && !notify->on && !IpadExtraShown(*notify));
+   EXPECT(ExtraCount() == NSInteger(want.count));
+   for (NSInteger i = 0; i < ExtraCount() && i < NSInteger(want.count); i++) {
+     const Fix& f = ExtraAt(i);
