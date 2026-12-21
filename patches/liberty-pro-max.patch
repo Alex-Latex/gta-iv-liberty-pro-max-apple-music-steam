@@ -18,10 +18,10 @@ index f78bd5b..40a236b 100644
    target_link_libraries(gtaiv PRIVATE recomp_runtime recomp_dsound recomp_bink
                          recomp_dinput8 recomp_xinput recomp_d3d9 recomp_xlive
 diff --git a/docs/using.md b/docs/using.md
-index d60242d..e5cdefe 100644
+index d60242d..1f64ad7 100644
 --- a/docs/using.md
 +++ b/docs/using.md
-@@ -141,6 +141,47 @@ the game's audio settings. Tracks from 20 seconds to two hours long are
+@@ -141,6 +141,48 @@ the game's audio settings. Tracks from 20 seconds to two hours long are
  taken. The app the Builder makes and the iPad's and iPhone's read MP3 only;
  one built with `install.sh` (Homebrew's full FFmpeg) also reads WMA.
  
@@ -42,7 +42,8 @@ index d60242d..e5cdefe 100644
 +default) can make the sound break up after a few minutes, the radio and the menus
 +alike. This build keeps 150 ms more audio ready when the Mac's output is Bluetooth
 +(Extras tab: "Spatial Audio: more buffer on Bluetooth", on by default; turn it off if
-+you do not want the extra delay). Or turn off **Spatial Audio** in the same tab.
++you do not want the extra delay). Or turn off **Spatial Audio** in the same tab, or tick
++"Spatial Audio: off when the output is Bluetooth" there to keep it on the speakers only.
 +
 +**Turn Game Mode off for this.** In full screen macOS's Game Mode gives the
 +game the priority and takes it from other apps, and the Music app then
@@ -69,7 +70,7 @@ index d60242d..e5cdefe 100644
  ## Bloom on Mac
  
  In the launcher's **Advanced** tab, choose **On** or **Off** to control
-@@ -196,6 +237,23 @@ libraries require the Windows game. Get mod data from its original
+@@ -196,6 +238,23 @@ libraries require the Windows game. Get mod data from its original
  distributor. Add mods before `install-ios.sh` to copy them to the iPad,
  iPhone or Apple TV.
  
@@ -324,15 +325,16 @@ index 303616f..8789317 100644
      // default changed later never reached them. Once: the options whose
      // default went from on to off are cleared if on, and every value equal
 diff --git a/src/launcher_options.h b/src/launcher_options.h
-index 0feff1c..176fe11 100644
+index 0feff1c..92c2962 100644
 --- a/src/launcher_options.h
 +++ b/src/launcher_options.h
-@@ -297,11 +297,15 @@ const Fix kFixes[] = {
+@@ -297,11 +297,16 @@ const Fix kFixes[] = {
      {@"PadIcons", "GTAIV_PAD_ICONS", @"Pad icons: PlayStation, Xbox One and Switch buttons on screen, for the first connected pad (needs their textures in the update folder)", false, true},
      {@"NowPlaying", "GTAIV_NOW_PLAYING", @"Now playing: in a vehicle, the song and artist on the radio (as ZiT names them) on screen when you get in, retune or the song changes", false, true},
      {@"PadFeedback", "GTAIV_PAD_FEEDBACK", @"DualSense: adaptive triggers when driving and with a gun in hand, light bar flashes red and blue while wanted", false, true},
 +    {@"MusicRadio", "GTAIV_MUSIC_RADIO", @"Music app on the radio (Mac): play one of your Music playlists on a station you choose (see docs/using.md)", false, true},
      {@"SpatialAudio", "GTAIV_SPATIAL_AUDIO", @"Spatial Audio: the game's 5.1 sound around your head, with head tracking on AirPods", true, true},
++    {@"SpatialOffOnBluetooth", "GTAIV_SPATIAL_OFF_BT", @"Spatial Audio: off when the output is Bluetooth (stays on with the speakers; decided when the game starts)", false, true},
 +    {@"SpatialBluetoothBuffer", "GTAIV_SPATIAL_BT_BUFFER", @"Spatial Audio: more buffer on Bluetooth (150 ms: fewer cuts on AirPods, a little more delay)", true, true},
      {@"PhoneCheats", "GTAIV_PHONE_CHEATS", @"Phone cheats: beta gloves (458-555-0100), beta hair (288-555-0100)", false, true},
      {@"PlayerFullDamage", "GTAIV_PLAYER_FULL_DAMAGE", @"Full damage: the player takes bullet damage ×3, explosion, fire and thrown object damage ×1.5", false, true},
@@ -343,7 +345,7 @@ index 0feff1c..176fe11 100644
  };
  
  // The options that need the extended shaders (Fix::hidden): not shown, as
-@@ -336,7 +340,16 @@ inline const Fix& ShownFix(NSInteger row) {
+@@ -336,7 +341,16 @@ inline const Fix& ShownFix(NSInteger row) {
  // and iPhone the system spatialises the game's stereo itself; main.cpp
  // keeps it off there whatever is stored).
  inline bool IpadExtraShown(const Fix& f) {
@@ -352,7 +354,7 @@ index 0feff1c..176fe11 100644
 +  if ([f.key isEqualToString:@"SpatialAudio"] || [f.key isEqualToString:@"Trainer"]) return false;
 +  // Extras of the Mac only (each feature adds its line below its marker):
 +  // -- Spatial Audio --
-+  if ([f.key isEqualToString:@"SpatialBluetoothBuffer"]) return false;
++  if ([f.key isEqualToString:@"SpatialBluetoothBuffer"] || [f.key isEqualToString:@"SpatialOffOnBluetooth"]) return false;
 +  // -- Steam achievements --
 +  if ([f.key isEqualToString:@"SteamAchievements"] || [f.key isEqualToString:@"SteamNotify"]) return false;
 +  // -- Music app radio --
@@ -361,7 +363,7 @@ index 0feff1c..176fe11 100644
  }
  inline NSInteger ExtraCount() {
    NSInteger n = 0;
-@@ -551,6 +564,61 @@ void ApplyOptions(NSUserDefaults* d) {
+@@ -551,6 +565,61 @@ void ApplyOptions(NSUserDefaults* d) {
    setenv("GTAIV_STUN_PUNCH", [d boolForKey:kStunPunchKey] ? "1" : "0", 1);
    setenv("GTAIV_EXECUTIONS", [d boolForKey:kExecutionsKey] ? "1" : "0", 1);
    for (const Fix& f : kFixes) setenv(f.env, [d boolForKey:f.key] ? "1" : "0", 1);
@@ -423,7 +425,7 @@ index 0feff1c..176fe11 100644
    setenv("GTAIV_ACHIEVEMENT_STYLE",
           AchievementStyleKeys()[AchievementStyleIndex([d stringForKey:kAchievementStyleKey])].UTF8String, 1);
    setenv("GTAIV_ACHIEVEMENT_POSITION",
-@@ -559,6 +627,10 @@ void ApplyOptions(NSUserDefaults* d) {
+@@ -559,6 +628,10 @@ void ApplyOptions(NSUserDefaults* d) {
      const NSInteger v = std::clamp<NSInteger>([d integerForKey:sc.key], 0, NSInteger(sc.items.count) - 1);
      setenv(sc.env, std::to_string(v).c_str(), 1);
    }
@@ -435,7 +437,7 @@ index 0feff1c..176fe11 100644
  }
  
 diff --git a/src/main.cpp b/src/main.cpp
-index d591bf4..5d08e20 100644
+index d591bf4..82f1b73 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -19,6 +19,7 @@
@@ -473,13 +475,18 @@ index d591bf4..5d08e20 100644
  #endif
  #if TARGET_OS_IOS || TARGET_OS_TV
  // iPad, iPhone and Apple TV: SDL owns UIKit's startup and calls main (SDL_main) on
-@@ -326,7 +345,18 @@ int main(int argc, char** argv) {
+@@ -326,7 +345,23 @@ int main(int argc, char** argv) {
    // is given the port's reading of the option, so that the two agree (a
    // bare start without the launcher included).
  #if defined(__APPLE__) && !GTAIV_IOS
 -  setenv("GTAIV_SPATIAL_AUDIO", OptionOn("GTAIV_SPATIAL_AUDIO", true) ? "1" : "0", 1);
 +  {
-+    const bool spatial = OptionOn("GTAIV_SPATIAL_AUDIO", true);
++    bool spatial = OptionOn("GTAIV_SPATIAL_AUDIO", true);
++    // "Spatial Audio: off when the output is Bluetooth" (GTAIV_SPATIAL_OFF_BT): on the speakers it stays as set.
++    if (spatial && OptionOn("GTAIV_SPATIAL_OFF_BT", false) && DefaultOutputIsBluetooth()) {
++      spatial = false;
++      std::fprintf(stderr, "spatial audio: the sound output is Bluetooth, Spatial Audio off\n");
++    }
 +    // Over Bluetooth the spatial mix can break up now and then: the audio ring keeps 150 ms more ready
 +    // there (the runtime's RECOMP_AUDIO_EXTRA_MS; one set by hand is kept). The Extras checkbox
 +    // "Spatial Audio: more buffer on Bluetooth" (GTAIV_SPATIAL_BT_BUFFER) turns it off.
@@ -493,7 +500,7 @@ index d591bf4..5d08e20 100644
  #else
    setenv("GTAIV_SPATIAL_AUDIO", "0", 1);
  #endif
-@@ -416,11 +446,13 @@ int main(int argc, char** argv) {
+@@ -416,11 +451,13 @@ int main(int argc, char** argv) {
    game.wvp_register = 8;
    game.depth_planes = recomp::gen::GtaivDepthPlanes;
  #if !GTAIV_IOS
@@ -569,10 +576,10 @@ index 0000000..8f70046
 +}  // namespace gtaiv::music_radio
 diff --git a/src/music_radio.mm b/src/music_radio.mm
 new file mode 100644
-index 0000000..b2a35a3
+index 0000000..6cfb148
 --- /dev/null
 +++ b/src/music_radio.mm
-@@ -0,0 +1,2598 @@
+@@ -0,0 +1,2603 @@
 +// See music_radio.h.
 +//
 +// Two parts, both only while the chosen station is tuned in and playing (the
@@ -982,6 +989,8 @@ index 0000000..b2a35a3
 +struct LastSong { int64_t id = 0, pos_ms = 0, at_ms = 0, dur_ms = 0; };
 +std::mutex g_last_mu;
 +LastSong g_last_song;   // the song that was playing, where it was, and when that was known
++std::atomic<int64_t> g_paused_at{0};  // when the radio last paused the Music app: time paused does not count
++constexpr int64_t kHoldMs = 12LL * 3600 * 1000;  // a paused song waits for the game as long as it is open
 +std::atomic<int> g_streams{0};
 +std::atomic<int> g_tune_streams{-1};  // g_streams when the station was tuned in
 +std::atomic<int64_t> g_found_ms{0};   // when the current track's stream was found      // how many tracks' streams were found
@@ -2864,8 +2873,9 @@ index 0000000..b2a35a3
 +        // The same song as before, soon after: a radio goes on where it was.
 +        std::lock_guard<std::mutex> l(g_last_mu);
 +        const int64_t start_of_last = next ? BlockStartOf(next, g_last_song.id) : -1;
-+        if (next && start_of_last >= 0 && now - g_last_song.at_ms < 180000 && g_start_ms.load() < 2000) {
-+          const int64_t resume = start_of_last + g_last_song.pos_ms + (now - g_last_song.at_ms);
++        const int64_t gone = (g_paused_at.load() > g_last_song.at_ms ? g_paused_at.load() : now) - g_last_song.at_ms;
++        if (next && start_of_last >= 0 && now - g_last_song.at_ms < kHoldMs && g_start_ms.load() < 2000) {
++          const int64_t resume = start_of_last + g_last_song.pos_ms + gone;
 +          const int64_t len = BlockTotalMs(next);
 +          // It goes on where it was, however far it had got; only a block that had really ended starts again.
 +          if (len <= 0 || resume + 2000 < len) {
@@ -2885,8 +2895,9 @@ index 0000000..b2a35a3
 +        // station, that song goes on where it was, not the track's first one from its start.
 +        std::lock_guard<std::mutex> l(g_last_mu);
 +        if (next && g_last_song.id && g_start_ms.load() < 2000 && BlockStartOf(next, g_last_song.id) < 0 &&
-+            now - g_last_song.at_ms < 180000) {
-+          const int64_t resume = g_last_song.pos_ms + (now - g_last_song.at_ms);
++            now - g_last_song.at_ms < kHoldMs) {
++          const int64_t gone = (g_paused_at.load() > g_last_song.at_ms ? g_paused_at.load() : now) - g_last_song.at_ms;
++          const int64_t resume = g_last_song.pos_ms + gone;
 +          if (g_last_song.dur_ms > 0 && resume + 2000 < g_last_song.dur_ms) {
 +            song_now = g_last_song.id;
 +            song_offset = resume;
@@ -2905,6 +2916,7 @@ index 0000000..b2a35a3
 +      else if (!denied && StartPlaylist(&denied))
 +        g_we_started = true;
 +    } else {
++      g_paused_at = now;  // the song waits: its place is where it was when this moment came, however long it is
 +      PauseMusic(&denied);
 +    }
 +    if (denied) {
@@ -3819,10 +3831,10 @@ index 0000000..27bd662
 +
 +}  // namespace gtaiv::steam_ach
 diff --git a/tests/launcher_options_test.mm b/tests/launcher_options_test.mm
-index a72abdb..73ae8c8 100644
+index a72abdb..3646cca 100644
 --- a/tests/launcher_options_test.mm
 +++ b/tests/launcher_options_test.mm
-@@ -36,8 +36,13 @@ void TestExtras() {
+@@ -36,9 +36,16 @@ void TestExtras() {
      @"Episodes", @"EpisodeRadioOwn", @"TurnIndicators", @"TurnIndicatorsManual", @"RouteIndicators", @"PadIcons",
      @"NowPlaying", @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements"
    ];
@@ -3834,9 +3846,12 @@ index a72abdb..73ae8c8 100644
 +  const Fix* btbuf = Find(@"SpatialBluetoothBuffer");
 +  EXPECT(btbuf && btbuf->extra && btbuf->on && !IpadExtraShown(*btbuf));
    EXPECT(spatial && !IpadExtraShown(*spatial));
++  const Fix* btoff = Find(@"SpatialOffOnBluetooth");
++  EXPECT(btoff && btoff->extra && !btoff->on && !IpadExtraShown(*btoff));
    // The trainer patches the game's code at run time: the Mac's only, off.
    const Fix* trainer = Find(@"Trainer");
-@@ -46,6 +51,11 @@ void TestExtras() {
+   EXPECT(trainer && trainer->extra && !trainer->on && !trainer->hidden);
+@@ -46,6 +53,11 @@ void TestExtras() {
    // The higher TLAD bike camera changes the stock camera: off.
    const Fix* bike = Find(@"TladBikeCamera");
    EXPECT(bike && !bike->extra && !bike->on && !bike->hidden);

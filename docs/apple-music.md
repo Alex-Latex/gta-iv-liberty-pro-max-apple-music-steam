@@ -13,7 +13,7 @@ It is an optional extra for [Liberty Pro Max](https://github.com/Awis13/liberty-
 - By default the station plays **1 song and then a talk**, as the Windows game does. In the launcher you can choose up to 2, 3, 4 or 5 songs before the talk (see "Songs per talk").
 - **The host and the news lower the music**, and it comes back up when they finish. It also goes down during phone calls.
 - **Skip songs** while the radio plays: hold the d-pad left/right (controller) or press B / N (keyboard).
-- If you change station and come back within 3 minutes, the same song goes on where it was.
+- Pausing always pauses: if you open the menu, leave the car or change station and come back, the same song goes on at the same second, however long you were away.
 - When the game cuts a track, the song fades out. The Music app pauses when you leave the radio or the game.
 - Adjustable gain, or automatic gain to match the stations' own level.
 - **Also included: Bluetooth (AirPods and the like):** Spatial Audio is off by default there, and a bigger audio buffer when you turn it on, so the sound does not break up; see below.
@@ -69,7 +69,7 @@ With your playlist on: **hold d-pad left or right for half a second** to go to t
 
 ## Changing station and coming back
 
-If you come back to the station within 3 minutes, the same song goes on where it was (the game restarts its track from zero; the module moves it to the song's position). 
+If you come back to the station, the same song goes on exactly where it was: the time spent away does not count (the game restarts its track from zero; the module moves it to the song's position). The song only changes when it ends or you skip it. 
 
 ## Music app behaviours that affect the radio
 
@@ -77,7 +77,7 @@ The Music app has quirks that shaped this design (a song started alone has no qu
 
 ## Also included: more audio buffer on Bluetooth (AirPods)
 
-With AirPods or other Bluetooth headphones, the game's Spatial Audio can make the sound break up now and then (radio, menus and everything else). When the Mac's sound output is Bluetooth, this build keeps **150 ms more audio ready** in the output, so those cuts are caught up without a gap, at the cost of a little more delay. **In this build, Spatial Audio is off by default when the Mac's output is Bluetooth** (the music is captured and written into the radio, and the spatial mix over Bluetooth can break it up). You can turn it on again in the Extras tab, and your choice is kept; with other outputs nothing changes. If you do turn it on, the buffer helps: it is the Extras checkbox **"Spatial Audio: more buffer on Bluetooth"** (on by default; turn it off if you do not want the extra delay). To set another amount: `defaults write io.github.awis13.liberty-pro-max SpatialBufferMs -int 200` (0 to 500; it wins over the checkbox). The change is in `src/main.cpp` and in x86recomp's `mixer.cpp`; it does nothing with other outputs.
+With AirPods or other Bluetooth headphones, the game's Spatial Audio can make the sound break up now and then (radio, menus and everything else). When the Mac's sound output is Bluetooth, this build keeps **150 ms more audio ready** in the output, so those cuts are caught up without a gap, at the cost of a little more delay. **In this build, Spatial Audio is off by default when the Mac's output is Bluetooth** (the music is captured and written into the radio, and the spatial mix over Bluetooth can break it up). You can turn it on again in the Extras tab, and your choice is kept; with other outputs nothing changes. If you do turn it on, the buffer helps: it is the Extras checkbox **"Spatial Audio: more buffer on Bluetooth"** (on by default; turn it off if you do not want the extra delay). To set another amount: `defaults write io.github.awis13.liberty-pro-max SpatialBufferMs -int 200` (0 to 500; it wins over the checkbox). The change is in `src/main.cpp` and in x86recomp's `mixer.cpp`; it does nothing with other outputs. If you want Spatial Audio on the speakers but off on Bluetooth, tick **"Spatial Audio: off when the output is Bluetooth"** in Extras (off by default; it is decided when the game starts).
 
 ## Options
 
